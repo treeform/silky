@@ -432,6 +432,9 @@ when defined(ios) or defined(silkyTesting):
 
 proc endInputFrame*(inputs: TextInputs, window: Window) =
   ## Ends capture when the active field was not submitted this frame.
+  if not inputs.active:
+    # The application can use the window's text input between Silky fields.
+    return
   if not inputs.submitted:
     inputs.stopInput(window)
   elif inputs.editable and inputs.pendingText.id == inputs.id:
