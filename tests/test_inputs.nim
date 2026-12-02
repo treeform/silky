@@ -188,6 +188,22 @@ block:
   doAssert not f.state.focused and f.text == "R"
 
 block:
+  echo "Testing application text capture across Silky frames"
+  var
+    received = ""
+    f = fixture(onRune = proc(rune: Rune) = received.add($rune))
+  let
+    window = f.harness.window
+    chat = TextInputState(id: "chat", text: "Hello")
+  window.runeInputEnabled = true
+  window.setTextInputState(chat)
+  for visible in [false, true, false]:
+    f.frame(visible = visible)
+    doAssert window.runeInputEnabled and window.textInput == chat
+    window.typeRune(Rune('x'))
+  doAssert received == "xxx"
+
+block:
   echo "Testing keyboard consumption and callback holds during text entry"
   var
     held: set[Button]
