@@ -18,7 +18,7 @@ type Fixture = object
   allowedChars: seq[Rune]
   spans: seq[TextSpan]
   blocks: seq[TextBlock]
-  height: float32
+  width, height: float32
   clip: Rect
 
 var
@@ -48,6 +48,7 @@ proc fixture(
   result.text = text
   result.singleLine = true
   result.enabled = true
+  result.width = 240
   result.height = 120
   result.harness.window = newWindow()
   let window = result.harness.window
@@ -72,7 +73,7 @@ proc frame(f: var Fixture, visible = true, duplicate = false) =
       sk.at = vec2(20, 20)
       if f.rich:
         sk.richTextBox(
-          window, f.id, f.text, 240, f.height,
+          window, f.id, f.text, f.width, f.height,
           wrapWords = true, spans = f.spans, blocks = f.blocks
         )
       else:
@@ -80,7 +81,7 @@ proc frame(f: var Fixture, visible = true, duplicate = false) =
           window,
           f.id,
           f.text,
-          240,
+          f.width,
           f.height,
           wrapWords = true,
           singleLine = f.singleLine,
@@ -498,6 +499,37 @@ block:
     (240 - padding * 2) * scale,
     (f.height - padding * 2) * scale
   )
+  let localCaret = f.state.locationRect(f.state.cursor)
+  let expectedCaret = rect(
+    window.textInput.bounds.xy + localCaret.xy * scale,
+    localCaret.wh * scale
+  )
+  when compiles(window.textInput.caret):
+    doAssert window.textInput.caret == expectedCaret
+  let unit =
+    when defined(windows): 1.0'f
+    else: window.contentScale
+  doAssert window.imePos == ivec2(
+    round(expectedCaret.x / unit).int32,
+    round((expectedCaret.y + expectedCaret.h) / unit).int32
+  )
+  window.contentScale = 2
+  f.frame()
+  let
+    placed = f.state.locationRect(f.state.cursor)
+    retina =
+      when defined(windows): 1.0'f
+      else: window.contentScale
+  let placedCaret = rect(
+    window.textInput.bounds.xy + placed.xy * scale,
+    placed.wh * scale
+  )
+  when compiles(window.textInput.caret):
+    doAssert window.textInput.caret == placedCaret
+  doAssert window.imePos == ivec2(
+    round(placedCaret.x / retina).int32,
+    round((placedCaret.y + placedCaret.h) / retina).int32
+  )
 
 block:
   echo "Testing native editor bounds follow nested deferred layout spans"
@@ -527,6 +559,12 @@ block:
     )
     doAssert window.textInput.bounds == expected,
       $scale & ": " & $window.textInput.bounds & " != " & $expected
+    when compiles(window.textInput.caret):
+      let localCaret = f.state.locationRect(f.state.cursor)
+      doAssert window.textInput.caret == rect(
+        expected.xy + localCaret.xy * scale,
+        localCaret.wh * scale
+      ), $scale & ": caret " & $window.textInput.caret
 
 block:
   echo "Testing native editor visibility follows the scrolled text"
@@ -558,16 +596,22 @@ block:
     case mode
     of 0:
       f.frame(visible = false)
+      doAssert window.imePos == ivec2(0, 0)
     of 1:
       f.enabled = false
       f.frame()
+      doAssert window.imePos == ivec2(0, 0)
     of 2:
       f.password = true
       f.frame()
+      when compiles(window.textInput.caret):
+        doAssert window.textInput.caret == rect(0, 0, 0, 0)
+      doAssert window.imePos != ivec2(0, 0)
     else:
       window.changeFocus()
       doAssert window.textInput == TextInputState()
       f.frame()
+      doAssert window.imePos == ivec2(0, 0)
     doAssert window.textInput == TextInputState()
 
 block:
@@ -1040,6 +1084,46 @@ block:
     doAssert rich.getText() == RichSource
     textBoxStates.del(id)
     richTextBoxStates.del(id)
+
+block:
+  echo "Testing middle edits preserve the cursor across wrapping and resizing"
+  const
+    Prefix = "Hello "
+    Suffix = " café world with text after the insertion."
+    Inserted = "Some new words é ⍺ with enough text to add several lines "
+  var f = fixture(Prefix & Suffix)
+  f.singleLine = false
+  f.focus()
+  f.state.cursor = Prefix.runeLen
+  f.state.selector = f.state.cursor
+  let initialHeight = f.state.innerHeight
+  var added: string
+  for rune in Inserted.runes:
+    f.harness.window.typeRune(rune)
+    added.add($rune)
+    f.frame()
+    let expected = Prefix.runeLen + added.runeLen
+    doAssert f.text == Prefix & added & Suffix
+    doAssert f.state.cursor == expected
+    doAssert f.state.selector == expected
+    f.height = f.state.innerHeight + 24
+    f.frame()
+    doAssert f.state.cursor == expected
+    doAssert f.state.selector == expected
+  doAssert f.state.innerHeight > initialHeight
+  f.state.selector = Prefix.runeLen
+  let selected = f.state.selection
+  f.width = 140
+  f.frame()
+  doAssert f.state.selection == selected
+  f.width = 340
+  f.frame()
+  doAssert f.state.selection == selected
+  f.harness.window.typeText("é replacement ")
+  f.frame()
+  doAssert f.text == Prefix & "é replacement " & Suffix
+  doAssert f.state.cursor == (Prefix & "é replacement ").runeLen
+  doAssert f.state.selector == f.state.cursor
 
 block:
   echo "Testing one-batch editing matches separate frames and layout"

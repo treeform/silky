@@ -27,6 +27,8 @@ type Window* = ref object
   closeRequested*: bool = true
   cursor*: Cursor = Cursor(kind: ArrowCursor)
   runeInputEnabled*: bool
+  imePos*: IVec2
+  contentScale*: float32 = 1
   onRune*: proc(rune: Rune)
   onTextInput*: proc(text: string)
   onTextEdit*: TextInputEditCallback
