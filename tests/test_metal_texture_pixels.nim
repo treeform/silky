@@ -234,10 +234,29 @@ when defined(macosx) or defined(ios):
     pixels.checkPixel(16, 2, Green, "Top clipping edge")
     pixels.checkPixel(16, 22, Green, "Bottom clipping edge")
 
+  proc checkTextureSampling() =
+    let
+      atlas = solidImage(8, 8, White)
+      drawer = newOffscreenDrawerForTesting(atlas, Viewport)
+      image = solidImage(2, 1, Red)
+      nearest = drawer.allocateTexture(2, 1, nearest = true)
+      linear = drawer.allocateTexture(2, 1)
+    defer: drawer.close()
+    image[1, 0] = Blue
+    drawer.uploadTextureRows(nearest, image, 0, 1)
+    drawer.uploadTextureRows(linear, image, 0, 1)
+    var vertices: seq[DrawerVertex]
+    vertices.addQuad(nearest, vec2(0), vec2(16, 24), vec2(0.75, 0.5))
+    vertices.addQuad(linear, vec2(16, 0), vec2(16, 24), vec2(0.75, 0.5))
+    let pixels = drawer.renderPixelsForTesting(atlas, vertices)
+    pixels.checkPixel(8, 12, Red, "Nearest sampling keeps the texel color")
+    pixels.checkPixel(24, 12, rgbx(191, 0, 64, 255), "Linear sampling blends texels")
+
   checkBatchOrder()
   checkRowUploads()
   checkAtlasUpdates()
   checkMasksAndClipping()
+  checkTextureSampling()
   echo "Metal texture pixels passed: batches, uploads, atlas, masks, clipping."
   when defined(ios):
     # Complete the headless test before Windy's entry starts UIKit.

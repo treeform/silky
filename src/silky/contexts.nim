@@ -552,19 +552,12 @@ proc drawTexture*(
   ## Queues an independent image with ordinary clipping and layer ordering.
   if texture == 0 or size.x <= 0 or size.y <= 0:
     return
-  when not defined(useDirectX) and
-      not defined(useVulkan) and
-      not defined(useCpu):
-    let
-      layer = sk.drawer.currentLayer
-      first = sk.drawer.layers[layer].len
-    sk.drawQuad(pos, size, vec2(0), pixels, color)
-    for i in first ..< sk.drawer.layers[layer].len:
-      sk.drawer.layers[layer][i].texture = texture
-  else:
-    raise newException(
-      SilkyError, "Independent image textures require the OpenGL or Metal drawer."
-    )
+  let
+    layer = sk.drawer.currentLayer
+    first = sk.drawer.layers[layer].len
+  sk.drawQuad(pos, size, vec2(0), pixels, color)
+  for i in first ..< sk.drawer.layers[layer].len:
+    sk.drawer.layers[layer][i].texture = texture
 
 proc drawTriangle*(
   sk: Silky,
@@ -843,16 +836,9 @@ proc uploadAtlasRegion*(sk: Silky, x, y, width, height: int) =
       not defined(useCpu):
     sk.drawer.uploadAtlasRegion(sk.image, x, y, width, height)
 
-proc allocateTexture*(sk: Silky, width, height: int): uint32 =
-  ## Reserves independent image storage without changing the font atlas.
-  when not defined(useDirectX) and
-      not defined(useVulkan) and
-      not defined(useCpu):
-    sk.drawer.allocateTexture(width, height)
-  else:
-    raise newException(
-      SilkyError, "Independent image textures require the OpenGL or Metal drawer."
-    )
+proc allocateTexture*(sk: Silky, width, height: int, nearest = false): uint32 =
+  ## Reserves independent image storage with linear or nearest-neighbor sampling.
+  sk.drawer.allocateTexture(width, height, nearest)
 
 proc uploadTextureRows*(
   sk: Silky,
@@ -861,21 +847,11 @@ proc uploadTextureRows*(
   firstRow, rowCount: int
 ) =
   ## Uploads selected image rows for incremental preparation across frames.
-  when not defined(useDirectX) and
-      not defined(useVulkan) and
-      not defined(useCpu):
-    sk.drawer.uploadTextureRows(texture, image, firstRow, rowCount)
-  else:
-    raise newException(
-      SilkyError, "Independent image textures require the OpenGL or Metal drawer."
-    )
+  sk.drawer.uploadTextureRows(texture, image, firstRow, rowCount)
 
 proc deleteTexture*(sk: Silky, texture: uint32) =
   ## Releases independent image storage after its last queued frame.
-  when not defined(useDirectX) and
-      not defined(useVulkan) and
-      not defined(useCpu):
-    sk.drawer.deleteTexture(texture)
+  sk.drawer.deleteTexture(texture)
 
 proc addAtlasImage*(sk: Silky, name: string, image: Image) =
   ## Pack an image into the runtime atlas and reupload the GPU texture.
