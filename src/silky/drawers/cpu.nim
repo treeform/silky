@@ -1,6 +1,7 @@
 import
-  std/math,
-  pixie, vmath, windy
+  std/[math, tables],
+  pixie, vmath, windy,
+  ../common
 
 const
   BackendName* = "CPU"
@@ -14,12 +15,19 @@ type
     clipPos*: Vec2
     clipSize*: Vec2
     maskUv*: Vec2
+    texture*: uint32
+
+  DrawerTexture = object
+    image: Image
+    nearest: bool
 
   Drawer* = ref object
     ## CPU-backed drawer state.
     window: Window
     framebuffer: Image
     clearColor: ColorRGBX
+    textures: Table[uint32, DrawerTexture]
+    nextTexture: uint32
     layers*: array[2, seq[DrawerVertex]]
     currentLayer*: int
     layerStack*: seq[int]
@@ -88,16 +96,50 @@ proc sampleNearest(image: Image, uv: Vec2): ColorRGBX {.inline.} =
     y = clamp(floor(uv.y).int, 0, image.height - 1)
   image.data[image.dataIndex(x, y)]
 
+proc allocateTexture*(drawer: Drawer, width, height: int, nearest = false): uint32 =
+  ## Creates separate pixel storage, leaving handle zero for the atlas.
+  if width <= 0 or height <= 0:
+    raise newException(SilkyError, "Image texture dimensions must be positive.")
+  if drawer.nextTexture == high(uint32):
+    raise newException(SilkyError, "Image texture handles are exhausted.")
+  let image = newImage(width, height)
+  inc drawer.nextTexture
+  result = drawer.nextTexture
+  drawer.textures[result] = DrawerTexture(image: image, nearest: nearest)
+
+proc uploadTextureRows*(drawer: Drawer, texture: uint32, image: Image,
+    firstRow, rowCount: int) =
+  ## Copies the selected rows into the independent image.
+  if texture notin drawer.textures or image.isNil:
+    raise newException(SilkyError, "Cannot upload an unknown image texture.")
+  let target = drawer.textures[texture].image
+  if target.width != image.width or target.height != image.height or
+      firstRow < 0 or rowCount < 0 or firstRow > image.height or
+      rowCount > image.height - firstRow:
+    raise newException(SilkyError, "Image texture upload bounds are invalid.")
+  if rowCount > 0:
+    let offset = firstRow * image.width
+    copyMem(target.data[offset].addr, unsafeAddr image.data[offset],
+      rowCount * image.width * sizeof(ColorRGBX))
+
+proc deleteTexture*(drawer: Drawer, texture: uint32) =
+  drawer.textures.del(texture)
+
 proc shadePixel(
-  atlas: Image,
+  texture: DrawerTexture,
   uv: Vec2,
   color: ColorRGBX,
   maskUv: Vec2
 ): ColorRGBX {.inline.} =
-  let base = atlas.sampleNearest(uv)
+  let image = texture.image
+  let base =
+    if texture.nearest: image.sampleNearest(uv)
+    else: image.getRgbaSmooth(
+      clamp(uv.x - 0.5'f32, 0'f32, (image.width - 1).float32),
+      clamp(uv.y - 0.5'f32, 0'f32, (image.height - 1).float32))
   if maskUv.x >= 0:
     let
-      mask = atlas.sampleNearest(maskUv).r
+      mask = image.sampleNearest(maskUv).r
       tintR = mixByte(255, color.r, mask)
       tintG = mixByte(255, color.g, mask)
       tintB = mixByte(255, color.b, mask)
@@ -133,6 +175,11 @@ proc rasterTriangle(
   atlas: Image,
   a, b, c: DrawerVertex
 ) =
+  let texture =
+    if a.texture == 0: DrawerTexture(image: atlas, nearest: true)
+    else: drawer.textures.getOrDefault(a.texture)
+  if texture.image.isNil:
+    return
   let area = edge(a.pos, b.pos, c.pos)
   if abs(area) <= 0.00001'f32:
     return
@@ -183,7 +230,7 @@ proc rasterTriangle(
         uv = interpolate(a.uv, b.uv, c.uv, wa, wb, wc)
         color = interpolate(a.color, b.color, c.color, wa, wb, wc)
         maskUv = interpolate(a.maskUv, b.maskUv, c.maskUv, wa, wb, wc)
-        src = shadePixel(atlas, uv, color, maskUv)
+        src = shadePixel(texture, uv, color, maskUv)
         dstIdx = drawer.framebuffer.dataIndex(x, y)
       drawer.framebuffer.data[dstIdx] =
         blendOver(drawer.framebuffer.data[dstIdx], src)

@@ -83,6 +83,11 @@ The CPU backend keeps the same Silky API, but rasterizes into a Pixie image and
 presents it through Windy. It is currently intended for simple Windows testing
 and bring-up work where a GPU backend is not available.
 
+All backends support independent images through `allocateTexture`,
+`uploadTextureRows`, and `drawTexture`. Pass `nearest = true` when allocating a
+texture for pixel art. Linear sampling is the default. Call `deleteTexture`
+when the image is no longer needed.
+
 ## Theming
 
 Silky supports theming via the `theme` object:

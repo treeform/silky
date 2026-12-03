@@ -27,6 +27,7 @@ type
     ## A logical image handle owns a native texture and its pixel dimensions.
     texture: MTLTexture
     size: IVec2
+    nearest: bool
 
   ShaderUniforms = object
     ## Matches the Shady vertex shader's constant buffer layout.
@@ -38,7 +39,7 @@ type
     ctx: MetalContext
     pipelineState: MTLRenderPipelineState
     texture: MTLTexture
-    sampler: MTLSamplerState
+    samplers: array[bool, MTLSamplerState]
     vertexBuffer: MTLBuffer
     vertexBufferPtr: pointer
     maxVertexCount: int
@@ -93,8 +94,9 @@ proc close*(drawer: Drawer) =
   drawer.textures.clear()
   drawer.texture.release()
   drawer.texture = 0.MTLTexture
-  drawer.sampler.release()
-  drawer.sampler = 0.MTLSamplerState
+  for sampler in drawer.samplers.mitems:
+    sampler.release()
+    sampler = 0.MTLSamplerState
   drawer.pipelineState.release()
   drawer.pipelineState = 0.MTLRenderPipelineState
   drawer.vertexBuffer.release()
@@ -169,7 +171,7 @@ proc uploadTexture(state: Drawer, image: Image) =
   state.texture.uploadRegion(image, 0, 0, image.width, image.height)
   state.atlasSize = ivec2(image.width.int32, image.height.int32)
 
-proc allocateTexture*(drawer: Drawer, width, height: int): uint32 =
+proc allocateTexture*(drawer: Drawer, width, height: int, nearest = false): uint32 =
   ## Allocates a separate image texture, reserving handle zero for the atlas.
   if drawer.nextTexture == high(uint32):
     raise newException(SilkyError, "Image texture handles are exhausted.")
@@ -178,7 +180,8 @@ proc allocateTexture*(drawer: Drawer, width, height: int): uint32 =
   result = drawer.nextTexture
   drawer.textures[result] = DrawerTexture(
     texture: texture,
-    size: ivec2(width.int32, height.int32)
+    size: ivec2(width.int32, height.int32),
+    nearest: nearest
   )
 
 proc uploadTextureRows*(
@@ -315,15 +318,18 @@ proc initRenderer(state: Drawer, image: Image, size: IVec2) =
   let samplerDescriptor = MTLSamplerDescriptor.alloc().init()
   checkNil(samplerDescriptor, "Could not create a sampler descriptor")
   defer: samplerDescriptor.release()
-  samplerDescriptor.setMinFilter(MTLSamplerMinMagFilterLinear)
-  samplerDescriptor.setMagFilter(MTLSamplerMinMagFilterLinear)
   samplerDescriptor.setMipFilter(MTLSamplerMipFilterNotMipmapped)
   samplerDescriptor.setSAddressMode(MTLSamplerAddressModeClampToEdge)
   samplerDescriptor.setTAddressMode(MTLSamplerAddressModeClampToEdge)
-  state.sampler = state.ctx.device.newSamplerStateWithDescriptor(
-    samplerDescriptor
-  )
-  checkNil(state.sampler, "Could not create a sampler state")
+  for nearest in [false, true]:
+    let filter = if nearest: MTLSamplerMinMagFilterNearest
+      else: MTLSamplerMinMagFilterLinear
+    samplerDescriptor.setMinFilter(filter)
+    samplerDescriptor.setMagFilter(filter)
+    state.samplers[nearest] = state.ctx.device.newSamplerStateWithDescriptor(
+      samplerDescriptor
+    )
+    checkNil(state.samplers[nearest], "Could not create a sampler state")
 
   state.viewportSize = clampViewport(size)
   state.createVertexBuffer(InitialVertexCapacity)
@@ -396,7 +402,6 @@ proc encodeDraw(
   )
   encoder.setCullMode(MTLCullModeNone)
   encoder.setVertexBuffer(state.vertexBuffer, 0, VertexBufferIndex)
-  encoder.setFragmentSamplerState(state.sampler, 0)
   let vertices = cast[ptr UncheckedArray[DrawerVertex]](state.vertexBufferPtr)
   var first = 0
   while first < vertexCount:
@@ -415,6 +420,7 @@ proc encodeDraw(
       atlasSize: target.size.vec2
     )
     encoder.setVertexBytes(uniforms.addr, sizeof(uniforms).uint, 0)
+    encoder.setFragmentSamplerState(state.samplers[target.nearest], 0)
     encoder.setFragmentTexture(target.texture, 0)
     encoder.drawPrimitives(
       MTLPrimitiveTypeTriangle,

@@ -561,7 +561,7 @@ proc drawQuad*(sk: Silky, pos: Vec2, size: Vec2, uvPos: Vec2, uvSize: Vec2, colo
   ## Stub for drawing a textured quad.
   discard
 
-proc allocateTexture*(sk: Silky, width, height: int): uint32 =
+proc allocateTexture*(sk: Silky, width, height: int, nearest = false): uint32 =
   ## Records independent image storage without allocating GPU resources.
   if width <= 0 or height <= 0:
     raise newException(SilkyError, "Image texture dimensions must be positive.")
