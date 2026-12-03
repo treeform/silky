@@ -1371,32 +1371,44 @@ proc textBox*(
       window.scrollDelta.y != 0:
     state.scrollBy(
       window.scrollDelta.y * TextBoxScrollSpeed, innerRect.h)
-  if state.focused and enabled and (not password or defined(ios)):
-    let selection = state.selection
-    var
-      visibleStart = state.runes.len
-      visibleEnd = 0
-    for i, bounds in state.layout:
-      if bounds.y + bounds.h > state.scrollPos.y and
-        bounds.y < state.scrollPos.y + innerRect.h and
-        bounds.x + bounds.w >= state.scrollPos.x and
-        bounds.x < state.scrollPos.x + innerRect.w:
-          visibleStart = min(visibleStart, i)
-          visibleEnd = i + 1
-    if visibleEnd == 0:
-      visibleStart = min(state.cursor, state.runes.len)
-      visibleEnd = visibleStart
-    inputs.publishTextInput(TextInputState(
-      id: id,
-      text: t,
-      selectionStart: selection.a,
-      selectionEnd: selection.b,
-      visibleStart: visibleStart,
-      visibleEnd: visibleEnd,
-      bounds: rect(innerRect.xy * sk.uiScale, innerRect.wh * sk.uiScale),
-      multiline: not singleLine,
-      password: password
-    ), textLayer, firstVertex)
+  if state.focused and enabled:
+    let
+      localCaret = state.locationRect(state.cursor)
+      caretBounds = rect(
+        (innerRect.xy + textOffset - state.scrollPos + localCaret.xy) *
+          sk.uiScale,
+        localCaret.wh * sk.uiScale
+      )
+    inputs.publishImeCaret(caretBounds, textLayer, firstVertex)
+    if not password or defined(ios):
+      let selection = state.selection
+      var
+        visibleStart = state.runes.len
+        visibleEnd = 0
+      for i, bounds in state.layout:
+        if bounds.y + bounds.h > state.scrollPos.y and
+          bounds.y < state.scrollPos.y + innerRect.h and
+          bounds.x + bounds.w >= state.scrollPos.x and
+          bounds.x < state.scrollPos.x + innerRect.w:
+            visibleStart = min(visibleStart, i)
+            visibleEnd = i + 1
+      if visibleEnd == 0:
+        visibleStart = min(state.cursor, state.runes.len)
+        visibleEnd = visibleStart
+      var textInput = TextInputState(
+        id: id,
+        text: t,
+        selectionStart: selection.a,
+        selectionEnd: selection.b,
+        visibleStart: visibleStart,
+        visibleEnd: visibleEnd,
+        bounds: rect(innerRect.xy * sk.uiScale, innerRect.wh * sk.uiScale),
+        multiline: not singleLine,
+        password: password
+      )
+      when compiles(textInput.caret):
+        textInput.caret = caretBounds
+      inputs.publishTextInput(textInput, textLayer, firstVertex)
   when defined(ios) or defined(silkyTesting):
     if openMenu:
       let anchor = rect(
