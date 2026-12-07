@@ -127,6 +127,22 @@ proc addEvent(inputs: TextInputs, event: InputEvent) =
   if inputs.onEvent != nil:
     inputs.onEvent()
 
+proc pasteText(inputs: TextInputs, window: Window, key = InputEvent()) =
+  ## Uses the native paste command when the platform supplies one.
+  when (defined(ios) or defined(silkyTesting)) and
+    compiles(window.pasteTextInput()):
+      discard window.pasteTextInput()
+  else:
+    let
+      epoch = inputs.epoch
+      text = getClipboardString()
+    if text.len > 0 and inputs.active and inputs.editable and
+      inputs.epoch == epoch:
+        var event = key
+        event.kind = TextCommit
+        event.text = text
+        inputs.addEvent(event)
+
 proc installPress(inputs: TextInputs, window: Window) =
   ## Installs this handler only when the window's callback changes.
   let windowPointer = cast[pointer](window)
@@ -147,10 +163,7 @@ proc installPress(inputs: TextInputs, window: Window) =
             return
           if not inputs.active or not inputs.editable or inputs.epoch != epoch:
             return
-          event.kind = TextCommit
-          event.text = getClipboardString()
-          if event.text.len > 0:
-            inputs.addEvent(event)
+          inputs.pasteText(window, event)
           return
       inputs.addEvent(event)
       return
@@ -445,9 +458,7 @@ when defined(ios) or defined(silkyTesting):
           if not inputs.active or inputs.id != id or
             not inputs.editable or inputs.epoch != epoch:
               return
-          let text = getClipboardString()
-          if text.len > 0:
-            inputs.addEvent(InputEvent(kind: TextCommit, text: text))
+          inputs.pasteText(window)
         else:
           let button =
             case action

@@ -32,6 +32,7 @@ type Window* = ref object
   onRune*: proc(rune: Rune)
   onTextInput*: proc(text: string)
   onTextEdit*: TextInputEditCallback
+  onPasteTextInput*: proc(): bool
   textInput*: TextInputState
   textInputKeyboardEnabled*: bool
   editMenuBounds*: Rect
@@ -49,6 +50,14 @@ proc setTextInputState*(window: Window, state: TextInputState) =
   ## Records the editor exposed to native text services.
   window.textInput = state
   window.textInputKeyboardEnabled = window.runeInputEnabled
+
+proc pasteTextInput*(window: Window): bool =
+  ## Delivers a native paste or delegates to a simulated platform handler.
+  if window.onPasteTextInput != nil:
+    return window.onPasteTextInput()
+  if window.runeInputEnabled and window.onTextInput != nil and clipboard != "":
+    window.onTextInput(clipboard)
+    return true
 
 proc showTextEditMenu*(
   window: Window, bounds: Rect, actions: set[TextEditAction],

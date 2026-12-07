@@ -141,6 +141,34 @@ block:
   doAssert not harness.window.runeInputEnabled
 
 block:
+  echo "Testing native menu paste retains focus until the text edit arrives"
+  rich = false
+  value = "café 世界 copy"
+  setup()
+  editor().selectAll()
+  pressGlyph()
+  hold()
+  let epoch = harness.sk.textInputs.focusEpoch()
+  var nativePastes = 0
+  harness.window.onPasteTextInput = proc(): bool =
+    ## Models UIKit accepting the command before delivering the edit.
+    inc nativePastes
+    true
+  setClipboardString("unexpected fallback")
+  harness.window.editMenuCallback(PasteTextAction)
+  discard harness.pumpFrame(draw)
+  doAssert value == "café 世界 copy"
+  doAssert nativePastes == 1
+  doAssert harness.window.runeInputEnabled
+  harness.window.onTextEdit(TextInputEdit(
+    kind: ReplaceText, start: 0, length: value.runeLen, text: "貼付\n✓"
+  ))
+  discard harness.pumpFrame(draw)
+  doAssert value == "貼付\n✓"
+  doAssert harness.sk.textInputs.focusEpoch() == epoch
+  doAssert harness.window.runeInputEnabled
+
+block:
   echo "Testing blank and password fields expose only safe actions"
   rich = false
   value = ""
