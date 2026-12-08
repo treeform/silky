@@ -11,6 +11,7 @@ type Fixture = object
   id: string
   text: string
   singleLine: bool
+  rightAlign: bool
   submitOnEnter: bool
   enabled: bool
   rich: bool
@@ -88,7 +89,8 @@ proc frame(f: var Fixture, visible = true, duplicate = false) =
           enabled = f.enabled,
           password = f.password,
           allowedChars = f.allowedChars,
-          submitOnEnter = f.submitOnEnter
+          submitOnEnter = f.submitOnEnter,
+          rightAlign = f.rightAlign
         )
     if f.clip.w > 0:
       sk.popClipRect()
@@ -530,6 +532,47 @@ block:
     round(placedCaret.x / retina).int32,
     round((placedCaret.y + placedCaret.h) / retina).int32
   )
+
+block:
+  echo "Testing right-aligned input clicks, editing and overflow"
+  var f = fixture("WWWW")
+  f.rightAlign = true
+  f.width = 120
+  f.focus()
+  f.frame()
+  let
+    window = f.harness.window
+    padding = f.harness.sk.theme.padding.float32
+    right = 20 + f.width - padding - CursorWidth
+    glyph = f.state.layout[1]
+    point = vec2(
+      right - f.state.innerWidth + glyph.x + glyph.w / 4,
+      20 + padding + glyph.y + glyph.h / 2
+    )
+  doAssert window.imePos.x == right.int
+  f.state.lastClickTime = 0
+  window.moveMouse(point.x.int, point.y.int)
+  window.tap(MouseLeft)
+  f.frame()
+  doAssert f.state.cursor == 1 and f.state.selector == 1
+  window.typeText("i")
+  f.frame()
+  doAssert f.text == "WiWWW"
+
+  window.shortcut(KeyA)
+  window.tap(KeyBackspace)
+  f.frame()
+  doAssert f.text.len == 0 and window.imePos.x == right.int
+  window.typeText("Mac")
+  f.frame()
+  doAssert f.text == "Mac" and window.imePos.x == right.int
+  window.typeText(" with a name that scrolls horizontally")
+  f.frame()
+  doAssert f.state.scrollPos.x > 0 and window.imePos.x == right.int
+  window.shortcut(KeyA)
+  window.typeText("Mac")
+  f.frame()
+  doAssert f.state.scrollPos.x == 0 and window.imePos.x == right.int
 
 block:
   echo "Testing native editor bounds follow nested deferred layout spans"
