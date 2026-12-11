@@ -791,6 +791,11 @@ template dropDown*[T](selected: var T, options: openArray[T]) =
       popupPos = vec2(dropRect.x, dropRect.y + dropRect.h)
       popupSize = vec2(width, rowHeight * options.len.float32)
       popupRect = rect(popupPos, popupSize)
+      # Match the popup's pixel grid and leave a gap even when zoomed out.
+      scale = sk.uiScale
+      origin = vec2(round(popupPos.x * scale), round(popupPos.y * scale))
+      inset = max(2.0'f, round(sk.theme.textPadding.float32 * scale))
+      highlightWidth = round(width * scale) - inset * 2
 
     sk.pushLayout(popupPos, popupSize)
     sk.draw9Patch("dropdown.9patch", sk.theme.dropdownPatch, sk.pos, sk.size, sk.theme.dropdownPopupBgColor)
@@ -811,10 +816,21 @@ template dropDown*[T](selected: var T, options: openArray[T]) =
         selected = opt
         state.open = false
 
-      if rowHover:
-        sk.drawRect(rowRect.xy, rowRect.wh, sk.theme.menuPopupHoverColor)
-      elif isSelected:
-        sk.drawRect(rowRect.xy, rowRect.wh, sk.theme.menuPopupSelectedColor)
+      if rowHover or isSelected:
+        let
+          top = round(i.float32 * rowHeight * scale) + inset
+          bottom = round((i + 1).float32 * rowHeight * scale) - inset
+          color =
+            if rowHover:
+              sk.theme.menuPopupHoverColor
+            else:
+              sk.theme.menuPopupSelectedColor
+        if highlightWidth > 0 and bottom > top:
+          sk.drawRect(
+            (origin + vec2(inset, top)) / scale,
+            vec2(highlightWidth, bottom - top) / scale,
+            color
+          )
       let optText =
         when T is string:
           opt
