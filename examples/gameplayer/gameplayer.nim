@@ -3,13 +3,12 @@ import
   bumpy, vmath, chroma,
   silky
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
-builder.addDir("data/ui/", "data/")
-builder.addDir("data/vibe/", "data/")
-builder.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.write("dist/atlas.png")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addDir("data/ui/", "data/")
+sources.addDir("data/vibe/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
 
 let window = newWindow(
   "Silky Game Player",
@@ -25,7 +24,7 @@ const
   Margin = 12f
 
 let
-  sk = newSilky(window, "dist/atlas.png")
+  sk = newSilky(window, sources)
   vibes = @[
     "vibe/alembic",
     "vibe/angry",
@@ -214,6 +213,7 @@ template vibeButton(id, imageName: string, x, y: float32) =
       image imageName
 
 window.onFrame = proc() =
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
   sk.clearScreen(rgbx(30, 30, 30, 255))
 

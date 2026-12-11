@@ -2,11 +2,10 @@ import
   pixie, vmath, chroma,
   silky
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
-builder.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.write("dist/atlas.png")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
 
 let window = newWindow(
   "Layouts",
@@ -16,7 +15,7 @@ let window = newWindow(
 makeContextCurrent(window)
 loadExtensions()
 
-let sk = newSilky(window, "dist/atlas.png")
+let sk = newSilky(window, sources)
 
 var
   showOverlapWindow = true
@@ -27,6 +26,7 @@ var
   foldout3Open = false
 
 window.onFrame = proc() =
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
   sk.clearScreen(rgbx(30, 30, 30, 255))
 
@@ -39,11 +39,11 @@ window.onFrame = proc() =
         box 160, 55
         rectangle "behind":
           box 0, 20, 100, 32
-          patch "button.9patch", 6
+          patch "button.9patch", 8
           onHover:
-            patch "button.hover.9patch", 6
+            patch "button.hover.9patch", 8
           onDown:
-            patch "button.down.9patch", 6
+            patch "button.down.9patch", 8
           onClick:
             behindClicked = true
           text "behind label":
@@ -52,11 +52,11 @@ window.onFrame = proc() =
             textAlign CenterAlign, MiddleAlign
         rectangle "front":
           box 15, 0, 100, 32
-          patch "button.9patch", 6
+          patch "button.9patch", 8
           onHover:
-            patch "button.hover.9patch", 6
+            patch "button.hover.9patch", 8
           onDown:
-            patch "button.down.9patch", 6
+            patch "button.down.9patch", 8
           onClick:
             inFrontClicked = true
           text "front label":

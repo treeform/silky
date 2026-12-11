@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="33" height="13" viewBox="0 0 33 13">
+  <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="9" y1="4" x2="11" y2="12">
+    <stop offset="0" stop-color="rgba(255,255,255,0.9)"/>
+    <stop offset="0.45" stop-color="rgba(255,255,255,0.73)"/>
+    <stop offset="0.85" stop-color="rgba(255,255,255,0.47)"/>
+    <stop offset="1" stop-color="rgba(255,255,255,0.37)"/>
+  </linearGradient>
+  <rect x="3" y="3" width="27" height="7" rx="0.65" fill="url(#shine)"/>
+</svg>

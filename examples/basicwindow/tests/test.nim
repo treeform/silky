@@ -5,8 +5,8 @@ when not defined(silkyTesting):
   {.error: "Must compile with -d:silkyTesting".}
 
 import
-  std/unittest,
-  silky,
+  std/[math, unittest],
+  vmath, silky,
   ../basicwindow {.all.}
 
 proc resetState() =
@@ -68,6 +68,44 @@ suite "Basic Window UI":
     let pwr = sk.semantic.root.findByText("Medium", "DropDown")
     check pwr != nil
     check pwr.rect.w > 0
+
+  test "Ctrl plus and minus rebuild the atlas only when zoom changes":
+    const Patch = "button.9patch"
+    let
+      original = sk.atlas
+      logicalSize = sk.getImageSize(Patch)
+      button = sk.semantic.root.findByText("Close Me", "Button").rect
+    check sk.uiScale == 1
+    check sk.atlas.entries[Patch].pixelScale == 1
+    check sk.atlas.fonts["Default"].pixelScale == 1
+
+    window.pressButton(KeyLeftControl)
+    for (key, scale) in [
+      (KeyEqual, 1.25'f),
+      (KeyMinus, 1.0'f),
+      (NumpadSubtract, 0.75'f),
+      (NumpadAdd, 1.0'f)
+    ]:
+      let previous = sk.atlas
+      window.pressButton(key)
+      window.pumpFrame(sk)
+      let
+        current = sk.atlas
+        patch = current.entries[Patch]
+      check sk.uiScale == scale
+      check current != previous
+      check current.size == round(original.size.float32 * scale).int
+      check patch.pixelScale == scale
+      check patch.width == round(logicalSize.x * scale).int
+      check patch.height == round(logicalSize.y * scale).int
+      check current.fonts["Default"].pixelScale == scale
+      check sk.getImageSize(Patch) == logicalSize
+      check sk.semantic.root.findByText("Close Me", "Button").rect == button
+
+      window.releaseButton(key)
+      window.pumpFrame(sk)
+      check sk.atlas == current
+    window.releaseButton(KeyLeftControl)
 
   test "close button closes window":
     check showWindow == true

@@ -299,6 +299,7 @@ type
     lastMousePos*: Vec2
     tooltipThreshold*: float64 = 0.5
     atlas*: SilkyAtlas
+    builder*: AtlasBuilder
     textures: Table[uint32, IVec2]
     nextTexture: uint32
     layers*: array[2, seq[SilkyVertex]]
@@ -344,7 +345,7 @@ proc `onFrameRequested=`*(sk: Silky, wake: proc()) =
 
 proc needsFrame*(sk: Silky, window: Window): bool =
   ## Checks UI input and scheduled deadlines before drawing an app frame.
-  if sk.frames.mode == ContinuousRender:
+  if sk.frames.mode == ContinuousRender or sk.builder.needsRebuild(sk.uiScale):
     return true
   # Preserve geometry changes until beginUi records the rendered frame.
   var previous = sk.frameInput
@@ -502,8 +503,7 @@ proc getImageSize*(sk: Silky, image: string): Vec2 =
   ## Returns the logical size of an image from the atlas.
   if image notin sk.atlas.entries:
     return vec2(0, 0)
-  let uv = sk.atlas.entries[image]
-  vec2(uv.width.float32, uv.height.float32) / max(uv.pixelScale, 1).float32
+  sk.atlas.entries[image].logicalSize
 
 proc nextRune(text: string, i: var int): Rune {.inline.} =
   ## Reads one UTF-8 rune and advances the byte index.
@@ -691,11 +691,22 @@ proc newSilky*(window: Window, atlas: SilkyAtlas): Silky =
 
 proc newSilky*(window: Window, atlasPngPath: string): Silky =
   ## Creates a new Silky context for testing from a single atlas PNG.
-  let atlas = readAtlasFromPng(atlasPngPath)
-  newSilky(window, atlas)
+  let loaded = readAtlas(atlasPngPath)
+  result = newSilky(window, loaded.atlas)
+  result.builder = newAtlasBuilderFromAtlas(loaded.atlas, loaded.image)
+
+proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
+  ## Mirrors the native atlas and logical dimensions in semantic tests.
+  let builder = sources.build(scale)
+  result = newSilky(window, builder.atlas)
+  result.builder = builder
+  result.uiScale = scale
 
 proc beginUi*(sk: Silky, window: auto, size: IVec2) =
   ## Begins a new UI frame.
+  if sk.builder.needsRebuild(sk.uiScale):
+    sk.builder = sk.builder.rebuild(sk.uiScale)
+    sk.atlas = sk.builder.atlas
   sk.cursor = Cursor(kind: ArrowCursor)
   if sk.frames.mode == OnDemandRender:
     sk.frameHadInput = sk.frameInput.inputChanged(

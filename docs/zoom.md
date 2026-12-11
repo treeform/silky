@@ -1,0 +1,55 @@
+# Scaling a Silky UI
+
+Load the original assets once so Silky can rasterize the UI at each zoom
+level. The examples use Ctrl with plus or minus, or Command on macOS.
+The number pad works too.
+
+```nim
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18)
+let sk = newSilky(window, sources)
+
+window.onFrame = proc() =
+  sk.handleZoom(window)
+  sk.beginUi(window, window.size)
+  sk.clearScreen(rgbx(30, 30, 30, 255))
+  ui:
+    button "Apply":
+      echo "Applied"
+  sk.endUi()
+  window.swapBuffers()
+```
+
+For custom zoom controls, set `sk.uiScale` before `beginUi`. Pass
+`scale = window.contentScale` to `newSilky` to start at the display density.
+The shortcut helper steps by 25 percentage points from 25% to 400%.
+Programmatic scales can use other positive values.
+
+At 125%, a 1024-pixel atlas starts at 1280 pixels per side. Silky grows it
+if packing requires more room. A scale change repacks the atlas and uploads
+the texture before layout. Reuse sprite names across frames since texture
+coordinates can change. Layout sizes, mouse coordinates and font metrics
+stay in logical units.
+
+## SVG nine-patches
+
+Save the artwork as `button.9patch.svg` with an integer
+`viewBox="0 0 33 34"` for a 33 by 34 logical sprite. Silky removes the
+file extension and prefers the SVG if a PNG with the same name exists.
+Use `sources.addSvg("button.9patch", markup)` for in-memory SVG text.
+
+Keep curved corners inside the border passed to `draw9Patch`. For an
+eight-unit border, each corner uses ten texture pixels per side at 125%.
+The middle of each edge stretches along its length and the center fills the
+remaining space. Glyphs, natural-size sprites and corners use one texture
+pixel per framebuffer pixel.
+
+## Packaged assets
+
+`sources.build(1.25'f).write("atlas.png")` saves an atlas at 125%.
+The PNG includes SVG markup, dimensions and font metrics. Loading it with
+`newSilky(window, "atlas.png")` can rasterize those vectors again. Bitmap
+sprites and baked glyphs are resampled from their original pixels on each
+scale change. Use the source-based constructor with the original typeface
+for sharp text at higher zoom levels.

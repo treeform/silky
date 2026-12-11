@@ -1,7 +1,7 @@
 import
   std/[math, os, strutils, tables, unicode],
   pixie, jsony, vmath, crunchy,
-  pixie/fileformats/png,
+  pixie/fileformats/[png, svg],
   flatty/binny,
   allocator
 
@@ -16,7 +16,7 @@ const
 
 type
   SilkyAtlasError* = object of CatchableError
-    ## Raised when atlas PNG metadata cannot be encoded or decoded.
+    ## Raised when an atlas cannot be built, saved or loaded.
 
   Entry* = object
     ## The position and size of a sprite in the atlas.
@@ -24,8 +24,10 @@ type
     y*: int
     width*: int
     height*: int
-    pixelScale*: int = 1
+    pixelScale*: float32 = 1
       ## The number of texture pixels per logical pixel.
+    logicalWidth*, logicalHeight*: float32
+      ## Preserve the original dimensions when raster sizes round to pixels.
 
   LetterEntry* = object
     ## The position and size of a letter in the font atlas.
@@ -65,20 +67,69 @@ type
     size*: int
     entries*: Table[string, Entry]
     fonts*: Table[string, FontAtlas]
+    vectors: Table[string, string]
+      ## Keep SVG markup in packaged atlases for later rasterization.
+
+  SpriteSource = object
+    image: Image
+    svg: string
+    size: Vec2
+
+  FontSource = object
+    typeface: Typeface
+    size: float32
+    chars: seq[string]
+    subpixelSteps: int
+
+  AtlasSources* = ref object
+    ## Keeps original assets for rebuilding a UI at any pixel density.
+    size, margin: int
+    sprites: OrderedTable[string, SpriteSource]
+    fonts: OrderedTable[string, FontSource]
+    packed: SilkyAtlas
+    pixels: Image
+      ## Older atlas files may only contain the original raster pixels.
 
   AtlasBuilder* = ref object
-    ## Use to build a pixel atlas from a given directories, fonts, and images.
+    ## Packs fonts and sprites into a single texture.
     size*: int
     margin*: int
     allocator*: SkylineAllocator
     atlasImage*: Image
     atlas*: SilkyAtlas
+    sources: AtlasSources
+    pixelScale: float32 = 1
+    mixedDensity: bool
 
   FontAtlasObject = typeof(FontAtlas()[])
 
 proc skipHook*(T: typedesc[FontAtlasObject], key: static string): bool =
   ## Skips runtime-only lookup tables during atlas JSON serialization.
   key == "lookup"
+
+proc rasterScale*(entry: Entry): float32 {.inline.} =
+  ## Accepts older atlases that omit the sprite density.
+  if entry.pixelScale > 0:
+    entry.pixelScale
+  else:
+    1.0'f
+
+proc logicalSize*(entry: Entry): Vec2 {.inline.} =
+  ## Returns the original layout size even at fractional raster densities.
+  if entry.logicalWidth > 0 and entry.logicalHeight > 0:
+    return vec2(entry.logicalWidth, entry.logicalHeight)
+  vec2(entry.width.float32, entry.height.float32) / entry.rasterScale
+
+proc checkScale(scale: float32) =
+  ## Rejects invalid densities before allocating images.
+  if scale <= 0 or scale.classify != fcNormal:
+    raise newException(SilkyAtlasError, "Expected a finite positive scale")
+
+proc newAtlasSources*(size, margin: int): AtlasSources =
+  ## Sets the atlas side at 1x and retains sources across zoom levels.
+  if margin < 0 or size < 16 or margin > (size - 16) div 2:
+    raise newException(SilkyAtlasError, "Atlas cannot fit the white tile")
+  AtlasSources(size: size, margin: margin)
 
 proc rasterScale*(fontAtlas: FontAtlas): float32 {.inline.} =
   ## Returns physical glyph density while accepting legacy atlas metadata.
@@ -299,32 +350,6 @@ proc writePng*(path, json: string, image: Image) =
   except IOError as e:
     raise newException(SilkyAtlasError, e.msg, e)
 
-proc addImage*(
-  builder: AtlasBuilder,
-  name: string,
-  image: Image,
-  pixelScale: int = 1
-): bool =
-  ## Pack one image into the atlas. False when the atlas is full.
-  if pixelScale < 1:
-    raise newException(SilkyAtlasError, "Image pixel scale must be positive")
-  let allocation = builder.allocator.allocate(image.width, image.height)
-  if not allocation.success:
-    return false
-  builder.atlasImage.draw(
-    image,
-    translate(vec2(allocation.x.float32, allocation.y.float32)),
-    OverwriteBlend
-  )
-  builder.atlas.entries[name] = Entry(
-    x: allocation.x,
-    y: allocation.y,
-    width: image.width,
-    height: image.height,
-    pixelScale: pixelScale
-  )
-  true
-
 proc markOccupiedEntry(builder: AtlasBuilder, x, y, width, height: int) =
   ## Mark a drawn sprite rect as used in the skyline (with margin).
   let
@@ -349,15 +374,28 @@ proc newAtlasBuilderFromAtlas*(
     atlas: atlas
   )
   result.atlas.size = image.width
-  for _, e in atlas.entries:
-    result.markOccupiedEntry(e.x, e.y, e.width, e.height)
+  var
+    density = 0.0'f
+    mixed = false
+
+  proc includeScale(scale: float32) =
+    ## Mixed densities require repacking even on the first frame.
+    if density == 0:
+      density = scale
+    elif density != scale:
+      mixed = true
+
+  for name, entry in atlas.entries:
+    if name != WhiteTileKey:
+      includeScale(entry.rasterScale)
+    result.markOccupiedEntry(entry.x, entry.y, entry.width, entry.height)
   for fontAtlas in atlas.fonts.values:
+    includeScale(fontAtlas.rasterScale)
     for variants in fontAtlas.entries.values:
       for letter in variants:
         let
-          density = max(fontAtlas.pixelScale, 0.001'f)
-          w = (letter.boundsWidth * density).ceil.int
-          h = (letter.boundsHeight * density).ceil.int
+          w = round(letter.boundsWidth * fontAtlas.rasterScale).int
+          h = round(letter.boundsHeight * fontAtlas.rasterScale).int
         if w > 0 and h > 0:
           result.markOccupiedEntry(letter.x, letter.y, w, h)
 
@@ -376,35 +414,171 @@ proc growAtlas*(builder: AtlasBuilder, newSize: int) =
   builder.allocator = newSkylineAllocator(newSize, builder.margin)
   builder.allocator.markRegion(0, 0, oldSize, oldSize)
 
-proc addDir*(
+proc allocate(builder: AtlasBuilder, width, height: int): AllocationResult =
+  ## Grows live atlases without moving any previously packed entries.
+  result = builder.allocator.allocate(width, height)
+  if not result.success and builder.sources != nil:
+    var size = builder.size * 2
+    while size - builder.size < max(width, height) + builder.margin * 2:
+      size *= 2
+    builder.growAtlas(size)
+    result = builder.allocator.allocate(width, height)
+
+proc packImage(
   builder: AtlasBuilder,
+  name: string,
+  image: Image,
+  pixelScale: float32,
+  logicalSize: Vec2
+): bool =
+  ## Packs physical pixels and their corresponding logical dimensions.
+  let allocation = builder.allocate(image.width, image.height)
+  if not allocation.success:
+    return false
+  builder.atlasImage.draw(
+    image,
+    translate(vec2(allocation.x.float32, allocation.y.float32)),
+    OverwriteBlend
+  )
+  builder.atlas.vectors.del(name)
+  builder.atlas.entries[name] = Entry(
+    x: allocation.x,
+    y: allocation.y,
+    width: image.width,
+    height: image.height,
+    pixelScale: pixelScale,
+    logicalWidth: logicalSize.x,
+    logicalHeight: logicalSize.y
+  )
+  true
+
+proc addImage*(
+  builder: AtlasBuilder,
+  name: string,
+  image: Image,
+  pixelScale: int | float32 = 1
+): bool =
+  ## Packs an existing raster at its native density, returning false if full.
+  checkScale(pixelScale.float32)
+  let size = vec2(image.width.float32, image.height.float32)
+  builder.packImage(name, image, pixelScale.float32, size / pixelScale.float32)
+
+proc addImage*(
+  sources: AtlasSources,
+  name: string,
+  image: Image,
+  pixelScale: int | float32 = 1
+) =
+  ## Keeps a bitmap at its original density for future zoom levels.
+  checkScale(pixelScale.float32)
+  let size = vec2(image.width.float32, image.height.float32)
+  sources.sprites[name] = SpriteSource(
+    image: image,
+    size: size / pixelScale.float32
+  )
+
+proc addSvg*(sources: AtlasSources, name, data: string) =
+  ## Keeps SVG markup with an integer viewBox in logical units.
+  sources.sprites[name] = SpriteSource(svg: data)
+
+proc packSprite(
+  builder: AtlasBuilder,
+  name: string,
+  source: SpriteSource,
+  pixelScale: float32
+): bool =
+  ## Rasterizes vectors directly or resamples a bitmap from its original.
+  try:
+    var
+      size: Vec2
+      vector: Svg
+      image = source.image
+    if image == nil:
+      vector = parseSvg(source.svg)
+      size = vec2(vector.width.float32, vector.height.float32)
+    else:
+      size = source.size
+    if size.x <= 0 or size.y <= 0:
+      raise newException(SilkyAtlasError, "Invalid dimensions for " & name)
+    let
+      width = max(1, round(size.x * pixelScale).int)
+      height = max(1, round(size.y * pixelScale).int)
+    if vector != nil:
+      if width != vector.width or height != vector.height:
+        vector = parseSvg(source.svg, width, height)
+      image = newImage(vector)
+    elif width != image.width or height != image.height:
+      image = image.resize(width, height)
+    result = builder.packImage(name, image, pixelScale, size)
+    if result and vector != nil:
+      builder.atlas.vectors[name] = source.svg
+  except PixieError as error:
+    raise newException(
+      SilkyAtlasError,
+      "Could not rasterize " & name & ". " & error.msg,
+      error
+    )
+
+proc addSvg*(
+  builder: AtlasBuilder,
+  name, data: string,
+  pixelScale: float32 = 1
+): bool =
+  ## Rasterizes SVG markup at the requested density, returning false if full.
+  checkScale(pixelScale)
+  builder.packSprite(name, SpriteSource(svg: data), pixelScale)
+
+proc addDir*(
+  builder: AtlasBuilder | AtlasSources,
   path: string,
   removePrefix: string = "",
-  pixelScale: int = 1
+  pixelScale: int | float32 = 1
 ) =
-  ## Add all images in the given directory to the atlas.
+  ## Loads PNG and SVG sprites, preferring SVG when both share a key.
+  checkScale(pixelScale.float32)
   let prefix = removePrefix.replace("\\", "/")
   for file in walkDir(path):
-    if file.path.endsWith(".png"):
-      let image = readImage(file.path)
-      var key = file.path.replace("\\", "/")
-      if prefix.len > 0:
-        key.removePrefix(prefix)
-      key.removeSuffix(".png")
-      if not builder.addImage(key, image, pixelScale):
-        raise newException(
-          ValueError,
-          "Failed to allocate space for " & file.path & "\n" &
-          "You need to increase the size of the atlas"
-        )
+    let vector = file.path.endsWith(".svg")
+    if file.kind notin {pcFile, pcLinkToFile}:
+      continue
+    if not vector:
+      if not file.path.endsWith(".png") or
+        fileExists(file.path.changeFileExt("svg")):
+          continue
+    var
+      key = file.path.replace("\\", "/")
+      packed = true
+    key.removePrefix(prefix)
+    key.setLen(key.len - 4)
+    try:
+      if vector:
+        let data = readFile(file.path)
+        when builder is AtlasSources:
+          builder.addSvg(key, data)
+        else:
+          packed = builder.addSvg(key, data, pixelScale.float32)
+      else:
+        let image = readImage(file.path)
+        when builder is AtlasSources:
+          builder.addImage(key, image, pixelScale)
+        else:
+          packed = builder.addImage(key, image, pixelScale)
+    except IOError, PixieError:
+      raise newException(
+        SilkyAtlasError,
+        "Could not load " & file.path & ". " & getCurrentExceptionMsg(),
+        getCurrentException()
+      )
+    if not packed:
+      raise newException(SilkyAtlasError, "Atlas is full loading " & file.path)
 
 proc addDirRecursive*(
-  builder: AtlasBuilder,
+  builder: AtlasBuilder | AtlasSources,
   path: string,
   removePrefix: string = "",
-  pixelScale: int = 1
+  pixelScale: int | float32 = 1
 ) =
-  ## Add all images in the given directory and its subdirectories to the atlas.
+  ## Adds all images in the given directory and its subdirectories.
   builder.addDir(path, removePrefix, pixelScale)
   for entry in walkDir(path):
     if entry.kind == pcDir:
@@ -430,9 +604,7 @@ proc addFont*(
   pixelScale: float32 = 1
 ) =
   ## Rasterizes a font at pixelScale with logical layout metrics.
-  if pixelScale <= 0 or
-    pixelScale.classify notin {fcNormal, fcSubnormal}:
-      raise newException(SilkyAtlasError, "Font pixel scale must be positive")
+  checkScale(pixelScale)
   let
     density = pixelScale.float32
     fontAtlas = FontAtlas()
@@ -481,7 +653,7 @@ proc addFont*(
           color(1, 1, 1, 1),
           translate(vec2(-baseBounds.x + subpixelOffset - subpixelOffset.floor, -baseBounds.y)) * scaleMat
         )
-        let allocation = builder.allocator.allocate(glyphImage.width, glyphImage.height)
+        let allocation = builder.allocate(glyphImage.width, glyphImage.height)
         if not allocation.success:
           raise newException(
             SilkyAtlasError,
@@ -538,6 +710,198 @@ proc addFont*(
     )
   except PixieError as error:
     raise newException(SilkyAtlasError, "Could not load font: " & error.msg)
+
+proc addFont*(
+  sources: AtlasSources,
+  typeface: Typeface,
+  name: string,
+  size: float32,
+  chars: seq[string] = AsciiGlyphs,
+  subpixelSteps: int = 0
+) =
+  ## Keeps a typeface and its logical metrics for each raster density.
+  sources.fonts[name] = FontSource(
+    typeface: typeface,
+    size: size,
+    chars: chars,
+    subpixelSteps: subpixelSteps
+  )
+
+proc addFont*(
+  sources: AtlasSources,
+  path, name: string,
+  size: float32,
+  chars: seq[string] = AsciiGlyphs,
+  subpixelSteps: int = 0
+) =
+  ## Reads a typeface once for use across zoom levels.
+  try:
+    sources.addFont(readTypeface(path), name, size, chars, subpixelSteps)
+  except PixieError as error:
+    raise newException(
+      SilkyAtlasError,
+      "Could not load font " & path & ". " & error.msg,
+      error
+    )
+
+proc packedSources(builder: AtlasBuilder): AtlasSources =
+  ## Keeps the original packed pixels when no font files are available.
+  let side = round(builder.size.float32 / builder.pixelScale).int
+  result = AtlasSources(
+    size: side,
+    margin: builder.margin,
+    packed: builder.atlas,
+    pixels: builder.atlasImage
+  )
+
+proc repackFont(
+  builder: AtlasBuilder,
+  font: FontAtlas,
+  pixels: Image
+): FontAtlas =
+  ## Resizes each original bitmap glyph independently, preserving advances.
+  let
+    density = builder.pixelScale
+    original = font.rasterScale
+  result = FontAtlas(
+    size: font.size,
+    lineHeight: font.lineHeight,
+    ascent: font.ascent,
+    descent: font.descent,
+    lineGap: font.lineGap,
+    subpixelSteps: font.subpixelSteps,
+    pixelScale: density
+  )
+  for name, variants in font.entries:
+    var entries: seq[LetterEntry]
+    for entry in variants:
+      var glyph = entry
+      if entry.boundsWidth > 0 and entry.boundsHeight > 0:
+        let
+          width = max(1, round(entry.boundsWidth * density).int)
+          height = max(1, round(entry.boundsHeight * density).int)
+          image = pixels.subImage(
+            entry.x,
+            entry.y,
+            round(entry.boundsWidth * original).int,
+            round(entry.boundsHeight * original).int
+          )
+          allocation = builder.allocate(width, height)
+        if not allocation.success:
+          raise newException(SilkyAtlasError, "Could not pack glyph " & name)
+        glyph.x = allocation.x
+        glyph.y = allocation.y
+        glyph.boundsX = round(entry.boundsX * density) / density
+        glyph.boundsY = round(entry.boundsY * density) / density
+        glyph.boundsWidth = width.float32 / density
+        glyph.boundsHeight = height.float32 / density
+        builder.atlasImage.draw(
+          image.resize(width, height),
+          translate(vec2(glyph.x.float32, glyph.y.float32)),
+          OverwriteBlend
+        )
+      entries.add(glyph)
+    result.entries[name] = entries
+  result.rebuildGlyphLookups()
+
+proc repack(builder: AtlasBuilder, sources: AtlasSources) =
+  ## Uses embedded vectors where available and falls back to original pixels.
+  try:
+    for name, entry in sources.packed.entries:
+      if name == WhiteTileKey or name in sources.sprites:
+        continue
+      var sprite: SpriteSource
+      if name in sources.packed.vectors:
+        sprite.svg = sources.packed.vectors[name]
+      else:
+        sprite.size = entry.logicalSize
+        sprite.image = sources.pixels.subImage(
+          entry.x,
+          entry.y,
+          entry.width,
+          entry.height
+        )
+      if not builder.packSprite(name, sprite, builder.pixelScale):
+        raise newException(SilkyAtlasError, "Could not repack image " & name)
+    for name, font in sources.packed.fonts:
+      builder.atlas.fonts[name] = builder.repackFont(font, sources.pixels)
+  except PixieError as error:
+    raise newException(
+      SilkyAtlasError,
+      "Could not repack atlas. " & error.msg,
+      error
+    )
+
+proc build*(sources: AtlasSources, pixelScale: float32 = 1): AtlasBuilder =
+  ## Builds a fresh atlas from the original assets at one framebuffer density.
+  checkScale(pixelScale)
+  let side = max(
+    16 + sources.margin * 2,
+    round(sources.size.float32 * pixelScale).int
+  )
+  result = newAtlasBuilder(side, sources.margin)
+  result.sources = sources
+  result.pixelScale = pixelScale
+  if sources.packed != nil:
+    result.repack(sources)
+  for name, source in sources.sprites:
+    if not result.packSprite(name, source, pixelScale):
+      raise newException(SilkyAtlasError, "Failed to pack atlas image " & name)
+  for name, font in sources.fonts:
+    result.addFont(
+      font.typeface,
+      name,
+      font.size,
+      font.chars,
+      font.subpixelSteps,
+      pixelScale
+    )
+
+proc needsRebuild*(builder: AtlasBuilder, scale: float32): bool {.inline.} =
+  ## Reports when the next frame needs a new raster density.
+  builder != nil and (builder.mixedDensity or builder.pixelScale != scale)
+
+proc rebuild*(builder: AtlasBuilder, scale: float32): AtlasBuilder =
+  ## Keeps the previous atlas intact until its replacement is ready.
+  if builder.sources == nil:
+    return builder.packedSources().build(scale)
+  builder.sources.build(scale)
+
+proc addRuntimeImage*(builder: AtlasBuilder, name: string, image: Image): bool =
+  ## Preserves runtime images at their original resolution for future zooms.
+  if builder.sources == nil and builder.pixelScale == 1:
+    return builder.addImage(name, image)
+  let source = SpriteSource(
+    image: image,
+    size: vec2(image.width.float32, image.height.float32)
+  )
+  result = builder.packSprite(name, source, builder.pixelScale)
+  if result and builder.sources != nil:
+    builder.sources.sprites[name] = source
+
+proc cropPixels*(
+  builder: AtlasBuilder,
+  name: string,
+  entry: Entry,
+  crop: Vec2
+): Vec2 =
+  ## Maps a crop in original image pixels to the current atlas.
+  let pixels = vec2(entry.width.float32, entry.height.float32)
+  if crop.x <= 0 or crop.y <= 0:
+    return pixels
+  if builder == nil or builder.sources == nil:
+    return min(crop, pixels)
+  let sources = builder.sources
+  var original = entry.logicalSize
+  if name in sources.sprites:
+    let image = sources.sprites[name].image
+    if image != nil:
+      original = vec2(image.width.float32, image.height.float32)
+  elif sources.packed != nil and name in sources.packed.entries:
+    let packed = sources.packed.entries[name]
+    original = vec2(packed.width.float32, packed.height.float32)
+  let extent = min(crop / original, vec2(1)) * pixels
+  vec2(round(extent.x), round(extent.y))
 
 proc write*(builder: AtlasBuilder, outputPngPath: string) =
   ## Write atlas image and JSON metadata into a single PNG.

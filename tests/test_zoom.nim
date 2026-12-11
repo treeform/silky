@@ -1,0 +1,193 @@
+import
+  std/[importutils, math, os],
+  bumpy, pixie, pixie/fileformats/svg, vmath,
+  silky
+
+const
+  Patch = "button.9patch"
+  Artwork = """<svg viewBox="0 0 33 34">
+    <rect width="33" height="34" rx="6" fill="#123456"/>
+    <circle cx="8" cy="7" r="1.5" fill="#ffffff"/>
+  </svg>"""
+  FontPath = "tests/data/IBMPlexSans-Regular.ttf"
+
+proc close(a, b: float32): bool =
+  ## Allows for single precision coordinates on the framebuffer.
+  abs(a - b) < 0.001'f
+
+proc fixture(builder: AtlasBuilder, scale: float32): Silky =
+  ## Queues native drawer vertices without requiring a desktop window.
+  privateAccess(Silky)
+  result = Silky(
+    builder: builder,
+    atlas: builder.atlas,
+    image: builder.atlasImage,
+    uiScale: scale,
+    inFrame: true
+  )
+  new(result.drawer)
+  result.pushLayout(vec2(0), vec2(500))
+  result.pushClipRect(rect(0, 0, 500, 500))
+
+proc checkQuads(sk: Silky, patch = false) =
+  ## Checks one texel per pixel on every fixed axis of each quad.
+  let vertices = sk.drawer.layers[NormalLayer]
+  doAssert vertices.len > 0
+  if patch:
+    doAssert vertices.len == 54
+  for vertex in vertices:
+    let pixel = vertex.pos * sk.uiScale
+    doAssert close(pixel.x, round(pixel.x)) and close(pixel.y, round(pixel.y))
+    doAssert close(vertex.uv.x, round(vertex.uv.x))
+    doAssert close(vertex.uv.y, round(vertex.uv.y))
+  for i in countup(0, vertices.high, 6):
+    let
+      dest = (vertices[i + 2].pos - vertices[i].pos) * sk.uiScale
+      source = vertices[i + 2].uv - vertices[i].uv
+    if not patch or i div 6 in [0, 1, 2, 3, 5, 6]:
+      doAssert close(dest.x, source.x)
+    if not patch or i div 6 in [0, 1, 2, 3, 4, 7]:
+      doAssert close(dest.y, source.y)
+  sk.clear()
+
+proc checkPatch(builder: AtlasBuilder, scale: float32) =
+  ## Compares every packed texel with direct SVG rasterization at this scale.
+  let
+    entry = builder.atlas.entries[Patch]
+    width = round(33 * scale).int
+    height = round(34 * scale).int
+    expected = newImage(parseSvg(Artwork, width, height))
+  doAssert entry.width == width and entry.height == height
+  doAssert entry.logicalSize == vec2(33, 34)
+  doAssert entry.pixelScale == scale
+  for y in 0 ..< height:
+    for x in 0 ..< width:
+      doAssert builder.atlasImage[entry.x + x, entry.y + y] == expected[x, y]
+
+block:
+  echo "Testing native atlas zoom, including subpixel glyphs and live images"
+  let
+    sources = newAtlasSources(256, 1)
+    origin = vec2(13.33, 19.71)
+    icon = newImage(19, 13)
+  icon.fill(rgbx(199, 150, 77, 255))
+  sources.addSvg(Patch, Artwork)
+  sources.addImage("icon", icon)
+  sources.addFont(FontPath, "Default", 18, @["A", "V"], subpixelSteps = 3)
+  var builder = sources.build()
+  let initial = builder.atlasImage
+  doAssert builder.addRuntimeImage("runtime", newImage(11, 7))
+  for i in 1 .. 16:
+    let scale = i.float32 / 4
+    doAssert builder.needsRebuild(scale)
+    builder = builder.rebuild(scale)
+    doAssert not builder.needsRebuild(scale)
+    doAssert builder.size == (256 * scale).int
+    doAssert builder.atlasImage.width == builder.size
+    doAssert builder.atlasImage.height == builder.size
+    doAssert builder.atlas.fonts["Default"].pixelScale == scale
+    builder.checkPatch(scale)
+    let sk = fixture(builder, scale)
+    doAssert sk.getImageSize("icon") == vec2(19, 13)
+    doAssert sk.getImageSize("runtime") == vec2(11, 7)
+    doAssert sk.getImageSize(Patch) == vec2(33, 34)
+    sk.drawImage("icon", origin)
+    sk.drawImage("runtime", origin)
+    sk.drawImage(Patch, origin)
+    discard sk.drawText("Default", "AV", origin, rgbx(255, 255, 255, 255))
+    sk.checkQuads()
+    sk.draw9Patch(Patch, 3, 7, 5, 8, origin, vec2(125.4, 60.2))
+    sk.checkQuads(patch = true)
+  builder = builder.rebuild(1)
+  builder.checkPatch(1)
+  doAssert builder.size == initial.width
+  doAssert builder.atlasImage != initial
+  doAssert builder.atlas.entries["runtime"].width == 11
+
+block:
+  echo "Testing thin nine-patch centers at small scales"
+  let sources = newAtlasSources(128, 1)
+  sources.addSvg("bar", """<svg viewBox="0 0 33 13">
+    <rect width="33" height="13" fill="#ff0000"/>
+  </svg>""")
+  for scale in [0.25'f, 0.75'f, 1.25'f, 1.4'f]:
+    let
+      builder = sources.build(scale)
+      sk = fixture(builder, scale)
+      size = vec2(111, 13)
+    sk.draw9Patch("bar", 6, vec2(0), size)
+    let vertices = sk.drawer.layers[NormalLayer]
+    var area = 0.0'f
+    for i in countup(0, vertices.high, 6):
+      let extent = (vertices[i + 2].pos - vertices[i].pos) * scale
+      area += extent.x * extent.y
+    doAssert close(area, round(size.x * scale) * round(size.y * scale))
+
+block:
+  echo "Testing SVG preference, nested keys and saved fractional dimensions"
+  const Dir = "tests/dist/zoom/"
+  createDir(Dir & "skin")
+  writeFile(Dir & "skin/" & Patch & ".svg", Artwork)
+  newImage(1, 1).writeFile(Dir & "skin/" & Patch & ".png")
+  let
+    sources = newAtlasSources(128, 1)
+    packed = newAtlasBuilder(128, 1)
+  sources.addDirRecursive(Dir & "skin", Dir)
+  packed.addDir(Dir & "skin/", Dir & "skin/", pixelScale = 1.25'f)
+  packed.checkPatch(1.25'f)
+  doAssert sources.build(1.25'f).atlas.entries["skin/" & Patch].width == 41
+  packed.addFont(
+    FontPath,
+    "Default",
+    18,
+    @["A", "V", " "],
+    pixelScale = 1.25'f
+  )
+  doAssert packed.addImage("legacy", newImage(16, 8))
+  packed.write(Dir & "packed.png")
+  let entry = readAtlasFromPng(Dir & "packed.png").entries[Patch]
+  doAssert entry.logicalSize == vec2(33, 34)
+  doAssert entry.rasterScale == 1.25'f
+
+  echo "Testing a prepacked atlas after multiple zooms"
+  let
+    loaded = readAtlas(Dir & "packed.png")
+    original = loaded.atlas.fonts["Default"]
+  var builder = newAtlasBuilderFromAtlas(loaded.atlas, loaded.image)
+  for scale in [2.0'f, 0.75'f, 1.25'f]:
+    doAssert builder.needsRebuild(scale)
+    builder = builder.rebuild(scale)
+    builder.checkPatch(scale)
+    let sprite = builder.atlas.entries["legacy"]
+    doAssert sprite.width == round(16 * scale).int
+    doAssert builder.cropPixels("legacy", sprite, vec2(8, 4)) ==
+      vec2(8, 4) * scale
+    let
+      sk = fixture(builder, scale)
+      current = sk.atlas.fonts["Default"]
+    doAssert current.pixelScale == scale
+    doAssert current.lineHeight == original.lineHeight
+    doAssert current.entries["A"][0].advance == original.entries["A"][0].advance
+    sk.drawImage("legacy", vec2(0))
+    discard sk.drawText("Default", "A V", vec2(0), rgbx(255, 255, 255, 255))
+    sk.checkQuads()
+
+block:
+  echo "Testing invalid zoom and malformed vector sources"
+  let sources = newAtlasSources(64, 1)
+  for scale in [0.0'f, -1.0'f, NaN.float32, Inf.float32]:
+    var rejected = false
+    try:
+      discard sources.build(scale)
+    except SilkyAtlasError:
+      rejected = true
+    doAssert rejected
+  sources.addSvg("bad", "<svg/>")
+  var invalid = false
+  try:
+    discard sources.build()
+  except SilkyAtlasError:
+    invalid = true
+  doAssert invalid
+
+echo "All atlas zoom tests passed."

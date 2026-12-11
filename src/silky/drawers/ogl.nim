@@ -46,6 +46,9 @@ type
     id: GLuint
     size: IVec2
 
+  UploadState = object
+    texture, alignment, rowLength, skipRows, skipPixels, unpackBuffer: GLint
+
   Drawer* = ref object
     ## OpenGL-backed drawer state.
     shader: Shader
@@ -471,10 +474,47 @@ proc bindUniforms*(shader: Shader) =
 
     uniform.changed = false
 
+proc checkTextureSize(width, height: int) =
+  ## Rejects unsupported dimensions before replacing a texture.
+  if width <= 0 or height <= 0:
+    raise newException(SilkyError, "Image texture dimensions must be positive.")
+  var maximum: GLint
+  glGetIntegerv(GL_MAX_TEXTURE_SIZE, maximum.addr)
+  if width > maximum or height > maximum:
+    raise newException(SilkyError, "Image texture exceeds the GPU size limit.")
+
+proc beginUpload(texture: GLuint, width: int): UploadState =
+  ## Saves the current texture and configures tightly packed CPU image rows.
+  glGetIntegerv(GL_TEXTURE_BINDING_2D, result.texture.addr)
+  glGetIntegerv(GL_UNPACK_ALIGNMENT, result.alignment.addr)
+  glGetIntegerv(GL_UNPACK_ROW_LENGTH, result.rowLength.addr)
+  glGetIntegerv(GL_UNPACK_SKIP_ROWS, result.skipRows.addr)
+  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, result.skipPixels.addr)
+  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, result.unpackBuffer.addr)
+  glBindTexture(GL_TEXTURE_2D, texture)
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, width.GLint)
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0)
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0)
+
+proc endUpload(previous: UploadState) =
+  ## Restores the host renderer's texture binding and pixel unpack state.
+  glBindTexture(GL_TEXTURE_2D, previous.texture.GLuint)
+  glPixelStorei(GL_UNPACK_ALIGNMENT, previous.alignment)
+  glPixelStorei(GL_UNPACK_ROW_LENGTH, previous.rowLength)
+  glPixelStorei(GL_UNPACK_SKIP_ROWS, previous.skipRows)
+  glPixelStorei(GL_UNPACK_SKIP_PIXELS, previous.skipPixels)
+  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, previous.unpackBuffer.GLuint)
+
 proc uploadAtlas*(drawer: Drawer, image: Image) =
-  ## Replace the GPU atlas texture from a CPU image.
-  glActiveTexture(GL_TEXTURE0)
-  glBindTexture(GL_TEXTURE_2D, drawer.atlasTexture)
+  ## Replaces the GPU atlas texture from a CPU image.
+  if image == nil:
+    raise newException(SilkyError, "Cannot upload an empty atlas image.")
+  checkTextureSize(image.width, image.height)
+  let previous = beginUpload(drawer.atlasTexture, image.width)
+  defer:
+    previous.endUpload()
   glTexImage2D(
     GL_TEXTURE_2D,
     0,
@@ -492,12 +532,7 @@ proc uploadAtlas*(drawer: Drawer, image: Image) =
 proc allocateTexture*(drawer: Drawer, width, height: int,
     nearest = false): uint32 =
   ## Allocates an independent image texture with optional nearest sampling.
-  if width <= 0 or height <= 0:
-    raise newException(SilkyError, "Image texture dimensions must be positive.")
-  var maximum: GLint
-  glGetIntegerv(GL_MAX_TEXTURE_SIZE, maximum.addr)
-  if width > maximum or height > maximum:
-    raise newException(SilkyError, "Image texture exceeds the GPU size limit.")
+  checkTextureSize(width, height)
   var
     texture, unpackBuffer: GLint
     id: GLuint
@@ -551,28 +586,9 @@ proc uploadTextureRows*(
       raise newException(SilkyError, "Image texture upload bounds are invalid.")
   if rowCount == 0:
     return
-  var
-    boundTexture, alignment, rowLength, skipRows, skipPixels: GLint
-    unpackBuffer: GLint
-  glGetIntegerv(GL_TEXTURE_BINDING_2D, boundTexture.addr)
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, alignment.addr)
-  glGetIntegerv(GL_UNPACK_ROW_LENGTH, rowLength.addr)
-  glGetIntegerv(GL_UNPACK_SKIP_ROWS, skipRows.addr)
-  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, skipPixels.addr)
-  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, unpackBuffer.addr)
+  let previous = beginUpload(target.id, image.width)
   defer:
-    glBindTexture(GL_TEXTURE_2D, boundTexture.GLuint)
-    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment)
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength)
-    glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows)
-    glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPixels)
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer.GLuint)
-  glBindTexture(GL_TEXTURE_2D, target.id)
-  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, image.width.GLint)
-  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0)
-  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0)
+    previous.endUpload()
   glTexSubImage2D(
     GL_TEXTURE_2D,
     0,
@@ -613,36 +629,21 @@ proc uploadAtlasRegion*(
     bottom = clamp(y + height, 0, image.height)
   if right <= left or bottom <= top:
     return
+  let previous = beginUpload(drawer.atlasTexture, image.width)
+  defer:
+    previous.endUpload()
   var
-    alignment, rowLength, skipRows, skipPixels, unpackBuffer: GLint
     readFramebuffer, drawFramebuffer: GLint
     framebuffers: array[2, GLuint]
-  glGetIntegerv(GL_UNPACK_ALIGNMENT, alignment.addr)
-  glGetIntegerv(GL_UNPACK_ROW_LENGTH, rowLength.addr)
-  glGetIntegerv(GL_UNPACK_SKIP_ROWS, skipRows.addr)
-  glGetIntegerv(GL_UNPACK_SKIP_PIXELS, skipPixels.addr)
-  glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, unpackBuffer.addr)
   glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, readFramebuffer.addr)
   glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, drawFramebuffer.addr)
   let scissor = glIsEnabled(GL_SCISSOR_TEST)
   defer:
-    glPixelStorei(GL_UNPACK_ALIGNMENT, alignment)
-    glPixelStorei(GL_UNPACK_ROW_LENGTH, rowLength)
-    glPixelStorei(GL_UNPACK_SKIP_ROWS, skipRows)
-    glPixelStorei(GL_UNPACK_SKIP_PIXELS, skipPixels)
-    glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer.GLuint)
     glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer.GLuint)
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer.GLuint)
     if scissor.bool:
       glEnable(GL_SCISSOR_TEST)
     glDeleteFramebuffers(2, framebuffers[0].addr)
-  glActiveTexture(GL_TEXTURE0)
-  glBindTexture(GL_TEXTURE_2D, drawer.atlasTexture)
-  glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
-  glPixelStorei(GL_UNPACK_ALIGNMENT, 4)
-  glPixelStorei(GL_UNPACK_ROW_LENGTH, image.width.GLint)
-  glPixelStorei(GL_UNPACK_SKIP_ROWS, 0)
-  glPixelStorei(GL_UNPACK_SKIP_PIXELS, 0)
   glTexSubImage2D(
     GL_TEXTURE_2D,
     0,

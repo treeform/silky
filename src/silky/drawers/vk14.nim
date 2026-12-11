@@ -364,6 +364,25 @@ proc deleteTexture*(drawer: Drawer, texture: uint32) =
     destroyTexture(drawer.ctx, drawer.renderer.textures[texture])
     drawer.renderer.textures.del(texture)
 
+proc uploadAtlas*(drawer: Drawer, image: Image) =
+  ## Refreshes the atlas in place or replaces it when its dimensions change.
+  if image.isNil or image.width <= 0 or image.height <= 0:
+    raise newException(SilkyError, "Cannot upload an empty atlas image.")
+  if drawer.renderer.atlas.size == ivec2(image.width.int32, image.height.int32):
+    uploadRows(drawer.ctx, drawer.renderer.atlas, image, 0, image.height)
+    return
+  var replacement = newTexture(
+    drawer.ctx,
+    drawer.renderer.descriptorSetLayout,
+    drawer.renderer.samplers[false],
+    image.width,
+    image.height
+  )
+  defer:
+    destroyTexture(drawer.ctx, replacement)
+  uploadRows(drawer.ctx, replacement, image, 0, image.height)
+  swap(drawer.renderer.atlas, replacement)
+
 proc createDescriptorResources(ctx: VulkanContext, renderer: var VkRenderer) =
   var layoutBinding = VkDescriptorSetLayoutBinding(
     binding: 0,
@@ -700,9 +719,7 @@ proc recreateSwapChainResources(
 
 proc initRenderer(state: Drawer, image: Image, size: IVec2) =
   createDescriptorResources(state.ctx, state.renderer)
-  state.renderer.atlas = newTexture(state.ctx, state.renderer.descriptorSetLayout,
-    state.renderer.samplers[false], image.width, image.height)
-  uploadRows(state.ctx, state.renderer.atlas, image, 0, image.height)
+  state.uploadAtlas(image)
   createSwapChainImageViews(state.ctx, state.renderer)
   createRenderPass(state.ctx, state.renderer)
   createGraphicsPipeline(state.ctx, state.renderer)
