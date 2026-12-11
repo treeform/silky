@@ -1,5 +1,5 @@
 import
-  std/[importutils, math, os],
+  std/[importutils, math, os, strutils],
   bumpy, pixie, pixie/fileformats/svg, vmath,
   silky
 
@@ -63,6 +63,47 @@ proc checkPatch(builder: AtlasBuilder, scale: float32) =
   for y in 0 ..< height:
     for x in 0 ..< width:
       doAssert builder.atlasImage[entry.x + x, entry.y + y] == expected[x, y]
+
+proc checkSkin(directory: string) =
+  ## Checks that every shipped sprite is vector artwork and draws at 1:1.
+  let sources = newAtlasSources(1024, 4)
+  var count = 0
+  for path in walkDirRec(directory):
+    let ext = path.splitFile.ext.toLowerAscii
+    doAssert ext != ".png", "Unexpected bitmap in skin " & path
+    if ext == ".svg":
+      let markup = readFile(path).toLowerAscii
+      doAssert "<image" notin markup and "data:image" notin markup, path
+      inc count
+  doAssert count > 0, directory
+  sources.addDirRecursive(directory, directory & DirSep)
+  let
+    builder = sources.build(1.25'f)
+    sk = fixture(builder, 1.25'f)
+  doAssert builder.atlas.entries.len == count + 1, directory
+  for name, entry in builder.atlas.entries:
+    if name == WhiteTileKey:
+      continue
+    let label = directory / name
+    doAssert entry.pixelScale == sk.uiScale, label
+    var visible = false
+    for y in entry.y ..< entry.y + entry.height:
+      for x in entry.x ..< entry.x + entry.width:
+        if builder.atlasImage[x, y].a > 0:
+          visible = true
+          break
+      if visible:
+        break
+    doAssert visible, "Empty sprite " & label
+    sk.drawImage(name, vec2(12.23, 8.5))
+    sk.checkQuads()
+
+block:
+  echo "Testing vector controls and icons in all bundled skins"
+  checkSkin("tests/data")
+  for kind, path in walkDir("examples"):
+    if kind == pcDir and dirExists(path / "data"):
+      checkSkin(path / "data")
 
 block:
   echo "Testing native atlas zoom, including subpixel glyphs and live images"

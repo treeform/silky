@@ -32,9 +32,15 @@ the texture before layout. Reuse sprite names across frames since texture
 coordinates can change. Layout sizes, mouse coordinates and font metrics
 stay in logical units.
 
-## SVG nine-patches
+## SVG icons and nine-patches
 
-Save the artwork as `button.9patch.svg` with an integer
+Use an SVG with an integer viewBox for each control state. For example,
+`check.off.svg` and `check.on.svg` both use `viewBox="0 0 22 22"`. The
+checkbox occupies 22 logical units at every scale. At 150% each state gets
+a fresh 33 by 33 pixel image in the atlas. Keep the same viewBox for both
+states so changing the selection leaves layout and hit testing unchanged.
+
+Save nine-patch artwork as `button.9patch.svg` with an integer
 `viewBox="0 0 33 34"` for a 33 by 34 logical sprite. Silky removes the
 file extension and prefers the SVG if a PNG with the same name exists.
 Use `sources.addSvg("button.9patch", markup)` for in-memory SVG text.

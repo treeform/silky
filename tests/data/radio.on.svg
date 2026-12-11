@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 22 22">
+  <circle cx="11" cy="11" r="11" fill="#ffffff" fill-opacity="0.067"/>
+  <circle cx="11" cy="11" r="10" fill="#ffffff" fill-opacity="0.088"/>
+  <circle cx="11" cy="11" r="9" fill="#ffffff" fill-opacity="0.22"/>
+  <circle cx="11" cy="11" r="8.06" fill="#dfe1e3"/>
+  <circle cx="11" cy="11" r="7.06" fill="#202c39"/>
+  <circle cx="11" cy="11" r="6.06" fill="#222f3d"/>
+  <circle cx="11" cy="11" r="5.06" fill="#243241"/>
+  <circle cx="11" cy="11" r="4.06" fill="#253342"/>
+  <circle cx="11" cy="11" r="3.06" fill="#263545"/>
+  <circle cx="11" cy="11" r="2.06" fill="#273646"/>
+  <linearGradient id="shine" gradientUnits="userSpaceOnUse" x1="6" y1="6" x2="16" y2="16">
+    <stop offset="0" stop-color="rgba(255,255,255,0.86)"/>
+    <stop offset="0.2" stop-color="rgba(255,255,255,0.885)"/>
+    <stop offset="0.5" stop-color="rgba(255,255,255,0.62)"/>
+    <stop offset="0.87" stop-color="rgba(255,255,255,0.37)"/>
+    <stop offset="1" stop-color="rgba(255,255,255,0.37)"/>
+  </linearGradient>
+  <circle cx="11" cy="11" r="5.06" fill="url(#shine)"/>
+</svg>

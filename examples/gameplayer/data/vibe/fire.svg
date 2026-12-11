@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <linearGradient id="flame" gradientUnits="userSpaceOnUse" x1="16" y1="1" x2="16" y2="31">
+    <stop offset="0" stop-color="#ff3300"/>
+    <stop offset="0.33" stop-color="#ff6f00"/>
+    <stop offset="0.67" stop-color="#ff8400"/>
+    <stop offset="1" stop-color="#ffd551"/>
+  </linearGradient>
+  <linearGradient id="core" gradientUnits="userSpaceOnUse" x1="16" y1="15" x2="16" y2="30">
+    <stop offset="0" stop-color="#fff176"/>
+    <stop offset="0.5" stop-color="#fffde7"/>
+    <stop offset="1" stop-color="#fff8d0"/>
+  </linearGradient>
+  <path d="M12.8 1 C16 -0.4 23 3.6 22.6 9 C22.6 12.5 20 17 23.7 17.1 Q25.6 17 25.4 13.7 C30 19 30 31 16 31 C2.4 31 1.5 17.5 8.6 10 C8.5 13 10.7 14 11.5 11 C13.3 7.7 16.6 6 12.8 1 Z" fill="url(#flame)"/>
+  <path d="M13 24 C17.1 21.4 13.3 18.8 15 14.2 C15.6 19.2 22.4 19.3 22.3 24.5 C22.2 32.8 9 32.1 10.2 24.2 Q10.8 22 12 21.2 Q11.6 23.5 13 24 Z" fill="url(#core)"/>
+</svg>
