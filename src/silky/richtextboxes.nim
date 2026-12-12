@@ -52,7 +52,7 @@ type
     imageTexture*: uint32
       ## Independent texture used instead of an atlas sprite when nonzero.
     imageSize*, imagePixels*: Vec2
-      ## Logical image bounds and optional cropped atlas pixel dimensions.
+      ## Logical image bounds and optional crop in original image pixels.
     imagePlaceholderPatch*: string
     imagePlaceholderBorder*: int = 8
       ## Native themed surface shown until an image sprite becomes available.
@@ -1021,13 +1021,7 @@ proc drawBlocks(
       elif item.image in sk.atlas.entries:
         let
           entry = sk.atlas.entries[item.image]
-          pixels =
-            if item.imagePixels.x > 0 and item.imagePixels.y > 0:
-              min(item.imagePixels, vec2(
-                entry.width.float32, entry.height.float32
-              ))
-            else:
-              vec2(entry.width.float32, entry.height.float32)
+          pixels = sk.builder.cropPixels(item.image, entry, item.imagePixels)
         sk.drawQuad(
           aligned.xy,
           aligned.wh,

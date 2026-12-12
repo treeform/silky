@@ -1,7 +1,7 @@
 import
   std/[algorithm, tables, unicode, times],
   pixie, vmath, windy, bumpy,
-  silky/[atlas, clips, common, frames, interactions, scrolls, layout, profiles],
+  silky/[atlas, clips, frames, interactions, scrolls, layout, profiles],
   silky/internal/inputs
 
 export frames, interactions, scrolls, layout, profiles
@@ -73,10 +73,13 @@ type
     ## Main Silky context shared across rendering backends.
     inFrame: bool = false
     uiScale*: float32 = 1.0
+    autoScaleAtlas*: bool = true
+      ## Rebuilds the main atlas when the UI scale changes.
+    externalAtlas: bool
+      ## The host reads sk.image and owns the GPU texture uploads.
     ## Multiplies 9-patch borders for a denser atlas.
     sliceScale*: int = 1
     layoutStack*: seq[LayoutScope]
-    scaledVertices: seq[DrawerVertex]
     textStyle*: string = "Default"
     padding*: float32 = 12
     theme*: Theme = Theme()
@@ -103,7 +106,7 @@ type
     tooltipThreshold*: float64 = 0
     atlas*: SilkyAtlas
     image*: Image
-    ## Live packer for runtime atlas extension; nil until first add.
+    ## Live packer for runtime images and scale changes.
     builder*: AtlasBuilder
     drawer*: Drawer
     clipStack: ClipStack
@@ -155,8 +158,9 @@ proc `onFrameRequested=`*(sk: Silky, wake: proc()) =
 
 proc needsFrame*(sk: Silky, window: Window): bool =
   ## Checks UI input and scheduled deadlines before drawing an app frame.
-  if sk.frames.mode == ContinuousRender:
-    return true
+  if sk.frames.mode == ContinuousRender or
+    (sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale)):
+      return true
   # Preserve geometry changes until beginUiShared records the rendered frame.
   var previous = sk.frameInput
   if previous.inputChanged(window, sk.inputs.hasPendingEvents()):
@@ -367,8 +371,7 @@ proc getImageSize*(sk: Silky, image: string): Vec2 =
   if image notin sk.atlas.entries:
     echo "[Warning] Image not found in atlas: " & image
     return vec2(0, 0)
-  let uv = sk.atlas.entries[image]
-  vec2(uv.width.float32, uv.height.float32) / max(uv.pixelScale, 1).float32
+  sk.atlas.entries[image].logicalSize
 
 proc nextRune(text: string, i: var int): Rune {.inline.} =
   ## Reads one UTF-8 rune and advances the byte index.
@@ -736,12 +739,6 @@ proc drawText*(
       else:
         0
 
-    var entry: ptr LetterEntry
-    if not fontData.lookupLetter(rune, variant, entry):
-      previousRune = rune
-      hasPreviousRune = true
-      continue
-
     if currentPos.x >= maxPos.x:
       if wordWrap:
         alignLine(currentPos.x - pos.x)
@@ -754,6 +751,12 @@ proc drawText*(
             break
           discard text.nextRune(i)
         continue
+
+    var entry: ptr LetterEntry
+    if not sk.builder.lookupLetter(fontData, rune, variant, entry):
+      previousRune = rune
+      hasPreviousRune = true
+      continue
 
     if glyphClip and currentPos.y + entry.boundsY >= maxPos.y:
       break
@@ -841,20 +844,37 @@ proc getTextSize*(sk: Silky, font: string, text: string): Vec2 {.measure.} =
 
 proc newSilky*(
   window: Window,
+  builder: AtlasBuilder,
+  drawer: Drawer = nil,
+  externalAtlas = false
+): Silky =
+  ## Keeps the builder's sources when embedding an already rasterized atlas.
+  ## A host using its own GPU texture can manage uploads via externalAtlas.
+  if builder == nil or (externalAtlas and drawer == nil):
+    raise newException(SilkyAtlasError, "Expected an atlas and compatible drawer")
+  result = Silky()
+  result.image = builder.atlasImage
+  result.atlas = builder.atlas
+  result.builder = builder
+  result.uiScale = builder.rasterScale
+  result.externalAtlas = externalAtlas
+  result.window = window
+  result.drawer = if drawer == nil: newDrawer(window, result.image) else: drawer
+  result.inputs = newTextInputs(window)
+
+proc newSilky*(
+  window: Window,
   image: Image,
   atlas: SilkyAtlas,
   drawer: Drawer = nil
 ): Silky {.measure.} =
-  ## Creates a new Silky context and eagerly initializes its drawer.
-  ## A supplied drawer lets an application own the rendering surface.
-  ## Automatically installs input handling on the window.
-  result = Silky()
-  result.image = image
-  result.atlas = atlas
-  result.builder = newAtlasBuilderFromAtlas(atlas, image)
-  result.window = window
-  result.drawer = if drawer.isNil: newDrawer(window, image) else: drawer
-  result.inputs = newTextInputs(window)
+  ## Creates a Silky context from an already packed image and its metadata.
+  result = newSilky(window, newAtlasBuilderFromAtlas(atlas, image), drawer)
+  result.uiScale = 1
+
+proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
+  ## Rebuilds from the original artwork whenever uiScale changes before beginUi.
+  newSilky(window, sources.build(scale))
 
 proc newSilky*(
   window: Window,
@@ -867,17 +887,18 @@ proc newSilky*(
 
 proc uploadAtlas*(sk: Silky) =
   ## Push the current CPU atlas image to the GPU drawer.
-  when not defined(useDirectX) and
-      not defined(useVulkan) and
-      not defined(useCpu):
-    sk.drawer.uploadAtlas(sk.image)
+  when not defined(useCpu):
+    if not sk.externalAtlas:
+      sk.drawer.uploadAtlas(sk.image)
 
 proc uploadAtlasRegion*(sk: Silky, x, y, width, height: int) =
-  ## Uploads a changed atlas rectangle without replacing the whole texture.
-  when not defined(useDirectX) and
-      not defined(useVulkan) and
-      not defined(useCpu):
-    sk.drawer.uploadAtlasRegion(sk.image, x, y, width, height)
+  ## Uploads a changed rectangle or refreshes the full atlas when required.
+  when defined(useDirectX) or defined(useVulkan):
+    if width > 0 and height > 0:
+      sk.uploadAtlas()
+  elif not defined(useCpu):
+    if not sk.externalAtlas:
+      sk.drawer.uploadAtlasRegion(sk.image, x, y, width, height)
 
 proc allocateTexture*(sk: Silky, width, height: int, nearest = false): uint32 =
   ## Reserves independent image storage with linear or nearest-neighbor sampling.
@@ -900,13 +921,13 @@ proc addAtlasImage*(sk: Silky, name: string, image: Image) =
   ## Pack an image into the runtime atlas and reupload the GPU texture.
   if sk.builder == nil:
     sk.builder = newAtlasBuilderFromAtlas(sk.atlas, sk.image)
-  if not sk.builder.addImage(name, image):
+  if not sk.builder.addRuntimeImage(name, image):
     var size = max(sk.builder.size * 2, 64)
     let need = max(image.width, image.height) + sk.builder.margin * 4
     while size < need:
       size *= 2
     sk.builder.growAtlas(size)
-    if not sk.builder.addImage(name, image):
+    if not sk.builder.addRuntimeImage(name, image):
       raise newException(
         SilkyAtlasError,
         "Failed to pack atlas image: " & name
@@ -932,13 +953,8 @@ proc drawImage*(
     return
   let
     uv = sk.atlas.entries[name]
-    density = max(uv.pixelScale, 1).float32
-    displayScale = max(sk.uiScale, 0.001'f)
-    alignedPos =
-      if density > 1:
-        alignPixels(pos, displayScale)
-      else:
-        pos
+    density = uv.rasterScale
+    alignedPos = alignPixels(pos, sk.uiScale)
   var
     mPos = vec2(-1, -1)
     mSize = vec2(0, 0)
@@ -980,19 +996,31 @@ proc draw9Patch*(
   let
     scale = max(sk.sliceScale, 1)
     uv = sk.atlas.entries[name]
-    density = max(uv.pixelScale, 1)
-    topS = top * scale * density
-    rightS = right * scale * density
-    bottomS = bottom * scale * density
-    leftS = left * scale * density
-    displayScale = max(sk.uiScale, 0.001'f)
-    l = round((left * scale).float32 * displayScale) / displayScale
-    r = round((right * scale).float32 * displayScale) / displayScale
-    u = round((top * scale).float32 * displayScale) / displayScale
-    d = round((bottom * scale).float32 * displayScale) / displayScale
+    density = uv.rasterScale
+    displayScale = sk.uiScale
     alignedPos = alignPixels(pos, displayScale)
-    # Size must not change as the position crosses a pixel boundary.
     alignedSize = alignPixels(size, displayScale)
+
+  proc borders(first, last, pixels: int, length: float32): (int, int) =
+    ## Leaves a stretch texel even when fractional borders round outwards.
+    let
+      a = max(0, first * scale)
+      b = max(0, last * scale)
+      limit = max(0, min(pixels - 1, round(length * density).int))
+      start = round(a.float32 * density).int
+      finish = round(b.float32 * density).int
+    if start + finish <= limit:
+      return (start, finish)
+    let split = round(limit.float32 * a.float32 / (a + b).float32).int
+    (split, limit - split)
+
+  let
+    (leftS, rightS) = borders(left, right, uv.width, alignedSize.x)
+    (topS, bottomS) = borders(top, bottom, uv.height, alignedSize.y)
+    l = leftS.float32 / density
+    r = rightS.float32 / density
+    u = topS.float32 / density
+    d = bottomS.float32 / density
     srcXOffsets = [0.int, leftS, uv.width - rightS]
     srcWidths = [leftS, uv.width - leftS - rightS, rightS]
     srcYOffsets = [0.int, topS, uv.height - bottomS]
@@ -1136,8 +1164,25 @@ proc clear*(sk: Silky) =
   for layer in 0 ..< sk.vertexClips.len:
     sk.vertexClips[layer].setLen(0)
 
+proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
+  ## Replaces the pixels and matching layout together between frames.
+  if sk.inFrame or builder == nil:
+    raise newException(SilkyAtlasError, "Expected a new atlas between frames")
+  when not defined(useCpu):
+    if not sk.externalAtlas:
+      sk.drawer.uploadAtlas(builder.atlasImage)
+  sk.builder = builder
+  sk.image = builder.atlasImage
+  sk.atlas = builder.atlas
+
+proc refreshAtlas*(sk: Silky) =
+  ## Refreshes the UI raster before a standalone or host-managed frame.
+  if sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale):
+    sk.setAtlas(sk.builder.rebuild(sk.uiScale))
+
 proc beginUi*(sk: Silky, window: Window, size: IVec2) =
   ## Begins a new UI frame.
+  sk.refreshAtlas()
   sk.drawer.beginFrame(window, size)
   sk.beginUiShared(window, size)
 
@@ -1147,28 +1192,24 @@ proc clearScreen*(sk: Silky, color: ColorRGBX) {.measure.} =
 
 proc endUi*(sk: Silky) =
   ## Flushes the queued draws through the active drawer.
+  let update = sk.builder.takeGlyphUpdate()
+  if update.success:
+    sk.image = sk.builder.atlasImage
+    sk.uploadAtlasRegion(update.x, update.y, update.width, update.height)
   for i in 1 ..< sk.drawer.layers.len:
     sk.drawer.layers[NormalLayer].add(sk.drawer.layers[i])
 
-  let
-    scale = sk.uiScale
-    quadCount = sk.drawer.layers[NormalLayer].len
-    needsScale = not (scale ~= 1.0f)
+  # Convert layout coordinates to framebuffer pixels once.
+  # UVs already address the matching raster and the layers clear after drawing.
+  let quadCount = sk.drawer.layers[NormalLayer].len
   var quadsPtr: pointer
   if quadCount > 0:
-    if needsScale:
-      sk.scaledVertices.setLen(quadCount)
-      for i in 0 ..< quadCount:
-        var vertex = sk.drawer.layers[NormalLayer][i]
-        vertex.pos *= scale
-        vertex.clipPos *= scale
-        vertex.clipSize *= scale
-        sk.scaledVertices[i] = vertex
-      quadsPtr = cast[pointer](unsafeAddr sk.scaledVertices[0])
-    else:
-      quadsPtr = cast[pointer](unsafeAddr sk.drawer.layers[NormalLayer][0])
-  else:
-    quadsPtr = nil
+    if sk.uiScale != 1:
+      for vertex in sk.drawer.layers[NormalLayer].mitems:
+        vertex.pos *= sk.uiScale
+        vertex.clipPos *= sk.uiScale
+        vertex.clipSize *= sk.uiScale
+    quadsPtr = addr sk.drawer.layers[NormalLayer][0]
   sk.drawer.endFrame(
     sk.image,
     sk.framebufferSize.vec2,

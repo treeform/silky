@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="16" y1="1" x2="16" y2="30">
+    <stop offset="0" stop-color="#ffc02a"/>
+    <stop offset="0.28" stop-color="#ffdf39"/>
+    <stop offset="0.61" stop-color="#ffe942"/>
+    <stop offset="0.85" stop-color="#ffda21"/>
+    <stop offset="1" stop-color="#f4a918"/>
+  </linearGradient>
+  <ellipse cx="16" cy="15.5" rx="15" ry="14.5" fill="#e19608"/>
+  <ellipse cx="16" cy="15.1" rx="14.65" ry="13.9" fill="url(#face)"/>
+  <ellipse cx="16" cy="15" rx="12.5" ry="11.8" fill="#ffe33a"/>
+  <path d="M5.7 9.7 Q9.5 9.7 11.8 7.4 M20.2 7.4 Q22.5 9.7 26.3 9.7" fill="none" stroke="#452410" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M5.6 14.3 Q8.4 11.3 12.1 14.5 M19.9 14.5 Q23.6 11.3 26.4 14.3" fill="none" stroke="#452410" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="16" cy="21.8" rx="3.6" ry="5.4" fill="#452410"/>
+  <path d="M13.1 20.2 Q16 19 18.9 20.2 Q16 15 13.1 20.2Z" fill="#ffffff"/>
+  <ellipse cx="16" cy="24.6" rx="2.1" ry="1.35" fill="#ed503b"/>
+  <path d="M6.4 14 Q8.5 12.9 10.3 14 V28 L14.3 30 H3.1 L6.4 27.5 Z M21.7 14 Q23.5 12.9 25.6 14 V27.5 L28.9 30 H17.7 L21.7 28Z" fill="#43cdff"/>
+  <path d="M8 14 V28 M24 14 V28" fill="none" stroke="#daffff" stroke-width="1.05" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="16" cy="30" rx="14.4" ry="1.65" fill="#008bd8"/>
+  <ellipse cx="16" cy="29.3" rx="12.7" ry="1.1" fill="#43cdff"/>
+</svg>

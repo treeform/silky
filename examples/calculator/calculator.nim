@@ -92,12 +92,21 @@ proc compute() =
     if t.operator == "-": operate left() - right()
     inc i
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
 const CalculatorChars = @["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "+", "-", "×", "÷", "±", "%", ".", "=", "C", "a", "l", "c", "u", "l", "a", "t", "o", "r", "f", "m", "e", "i", "s", " ", ":"]
-builder.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0, chars = CalculatorChars)
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0, chars = CalculatorChars)
-builder.write("dist/atlas.png")
+sources.addFont(
+  "data/IBMPlexSans-Regular.ttf",
+  "H1",
+  32.0,
+  chars = CalculatorChars
+)
+sources.addFont(
+  "data/IBMPlexSans-Regular.ttf",
+  "Default",
+  18.0,
+  chars = CalculatorChars
+)
 
 let window = newWindow(
   "Calculator",
@@ -107,7 +116,7 @@ let window = newWindow(
 makeContextCurrent(window)
 loadExtensions()
 
-let sk = newSilky(window, "dist/atlas.png")
+let sk = newSilky(window, sources)
 
 var showWindow = true
 
@@ -126,12 +135,12 @@ template calcButton(label: string, body: untyped) =
   let buttonTextSize = sk.getTextSize("Default", label)
   rectangle "calc button:" & label:
     box 60, 50
-    patch "button.9patch", 4
+    patch "button.9patch", 8
     onHover:
-      patch "button.hover.9patch", 4
+      patch "button.hover.9patch", 8
       tint rgbx(220, 220, 220, 255)
     onDown:
-      patch "button.down.9patch", 4
+      patch "button.down.9patch", 8
       tint rgbx(200, 200, 200, 255)
     onClick:
       body
@@ -148,6 +157,7 @@ template calcRow(id: string, body: untyped) =
     body
 
 window.onFrame = proc() =
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
   sk.clearScreen(rgbx(30, 30, 30, 255))
 

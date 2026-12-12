@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <linearGradient id="gold" gradientUnits="userSpaceOnUse" x1="10" y1="5" x2="22" y2="19">
+    <stop offset="0" stop-color="#ffca2c"/>
+    <stop offset="0.5" stop-color="#f0ab19"/>
+    <stop offset="1" stop-color="#df7609"/>
+  </linearGradient>
+  <linearGradient id="belly" gradientUnits="userSpaceOnUse" x1="11" y1="14" x2="16" y2="22">
+    <stop offset="0" stop-color="#ffe360"/>
+    <stop offset="0.5" stop-color="#fff59c"/>
+    <stop offset="1" stop-color="#fca419"/>
+  </linearGradient>
+  <path d="M19.7 15 L24.8 14.4 L24.5 16.7 L26.2 18 L23.7 19.4 L21.5 22 L18.7 19 Z" fill="#f0ab19" stroke="#ba5f07" stroke-width="0.7"/>
+  <path d="M7 8 Q11 8.3 11.5 5.4 L13 4.5 L12.5 1.4 L15.4 2.4 L16.7 1 L18.6 3 L21.5 3.4 L21.5 5.1 L23.5 6.7 L22.3 8.4 L22.4 10.8 Q20.3 12.8 20.4 17.6 C19.1 25.8 11 21.6 12.9 27.2 C14.5 31.2 19.7 28.3 17.4 27.6 C15.2 28.3 15.9 24.5 18 25.4 C23.4 28.8 13.9 34.6 10 28 C3 13.1 20.3 12.7 16.1 8.5 L8 10.4 Z" fill="url(#gold)" stroke="#b96308" stroke-width="0.7" stroke-linejoin="round"/>
+  <path d="M9.9 27 C5.4 16.1 20.8 15.7 16.4 8.5 C21.8 15.4 9.8 17.5 9.9 27 Z" fill="url(#belly)"/>
+  <path d="M9.2 18 L13.9 19 M8.4 20.6 L12 21.6 M8.5 23 L11.6 23.6 M9.2 25.6 L12.2 25.6" fill="none" stroke="#ed9a1f" stroke-width="0.65" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12.2 4.8 Q14.8 1.7 19.5 5.1 Q16.3 3.9 12.2 4.8 Z" fill="#ffe360"/>
+  <circle cx="13" cy="6" r="1.55" fill="#fff7c4"/>
+  <circle cx="12.7" cy="6.1" r="1.15" fill="#201e1a"/>
+  <circle cx="12.4" cy="5.65" r="0.3" fill="#ffffff"/>
+  <circle cx="20" cy="7" r="0.8" fill="#f7d54c"/>
+  <circle cx="19.4" cy="11" r="0.8" fill="#f7d54c"/>
+  <circle cx="18.2" cy="14" r="0.8" fill="#f7d54c"/>
+  <circle cx="16.4" cy="17" r="0.8" fill="#f7d54c"/>
+  <circle cx="15.2" cy="20" r="0.8" fill="#f7d54c"/>
+</svg>

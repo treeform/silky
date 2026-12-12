@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="16" y1="1" x2="16" y2="30">
+    <stop offset="0" stop-color="#ffc02a"/>
+    <stop offset="0.28" stop-color="#ffdf39"/>
+    <stop offset="0.61" stop-color="#ffe942"/>
+    <stop offset="0.85" stop-color="#ffda21"/>
+    <stop offset="1" stop-color="#f4a918"/>
+  </linearGradient>
+  <ellipse cx="16" cy="15.5" rx="15" ry="14.5" fill="#e19608"/>
+  <ellipse cx="16" cy="15.1" rx="14.65" ry="13.9" fill="url(#face)"/>
+  <ellipse cx="16" cy="15" rx="12.5" ry="11.8" fill="#ffe33a"/>
+  <path d="M6.8 8.7 Q9 6.9 12 6.8 M20 6.8 Q23 6.9 25.2 8.7" fill="none" stroke="#452410" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M7 15 Q8.6 12.4 12 13 M20 13 Q23.4 12.4 25 15" fill="none" stroke="#452410" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10.1 20.4 Q15.7 22.1 21.7 20 Q23.5 19.4 22.5 21.6 C20 26.6 12 26.7 9.4 22.3 Q8.4 20.1 10.1 20.4Z" fill="#452410"/>
+  <path d="M17.4 23.3 C17.4 20.6 21.8 20 21.8 23.1 V25.4 Q23.1 25 23.3 23.3 V28 Q23.4 30 22.3 30 Q21 30 21.1 28 V26 H20.3 V30 Q20.2 32 18.9 32 Q17.4 32 17.4 30Z" fill="#43cdff"/>
+  <path d="M18.6 23 V27" fill="none" stroke="#ffffff" stroke-width="0.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

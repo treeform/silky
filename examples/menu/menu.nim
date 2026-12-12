@@ -3,10 +3,9 @@ import
   vmath, chroma,
   silky
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.write("dist/atlas.png")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
 
 let window = newWindow(
   "Menu System Demo",
@@ -18,9 +17,10 @@ loadExtensions()
 
 const BackgroundColor = parseHtmlColor("#808080").rgbx
 
-let sk = newSilky(window, "dist/atlas.png")
+let sk = newSilky(window, sources)
 
 window.onFrame = proc() =
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
   sk.clearScreen(BackgroundColor)
 

@@ -271,6 +271,8 @@ type
     ## Main Silky context for testing mode without GPU.
     inFrame: bool = false
     uiScale*: float32 = 1.0
+    autoScaleAtlas*: bool = true
+      ## Rebuilds the main atlas when the UI scale changes.
     ## Multiplies 9-patch borders for a denser atlas.
     sliceScale*: int = 1
     layoutStack*: seq[LayoutScope]
@@ -299,6 +301,7 @@ type
     lastMousePos*: Vec2
     tooltipThreshold*: float64 = 0.5
     atlas*: SilkyAtlas
+    builder*: AtlasBuilder
     textures: Table[uint32, IVec2]
     nextTexture: uint32
     layers*: array[2, seq[SilkyVertex]]
@@ -354,8 +357,9 @@ proc `onFrameRequested=`*(sk: Silky, wake: proc()) =
 
 proc needsFrame*(sk: Silky, window: Window): bool =
   ## Checks UI input and scheduled deadlines before drawing an app frame.
-  if sk.frames.mode == ContinuousRender:
-    return true
+  if sk.frames.mode == ContinuousRender or
+    (sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale)):
+      return true
   # Preserve geometry changes until beginUi records the rendered frame.
   var previous = sk.frameInput
   if previous.inputChanged(window, sk.inputs.hasPendingEvents()):
@@ -539,8 +543,7 @@ proc getImageSize*(sk: Silky, image: string): Vec2 =
   ## Returns the logical size of an image from the atlas.
   if image notin sk.atlas.entries:
     return vec2(0, 0)
-  let uv = sk.atlas.entries[image]
-  vec2(uv.width.float32, uv.height.float32) / max(uv.pixelScale, 1).float32
+  sk.atlas.entries[image].logicalSize
 
 proc nextRune(text: string, i: var int): Rune {.inline.} =
   ## Reads one UTF-8 rune and advances the byte index.
@@ -728,11 +731,35 @@ proc newSilky*(window: Window, atlas: SilkyAtlas): Silky =
 
 proc newSilky*(window: Window, atlasPngPath: string): Silky =
   ## Creates a new Silky context for testing from a single atlas PNG.
-  let atlas = readAtlasFromPng(atlasPngPath)
-  newSilky(window, atlas)
+  let loaded = readAtlas(atlasPngPath)
+  result = newSilky(window, loaded.atlas)
+  result.builder = newAtlasBuilderFromAtlas(loaded.atlas, loaded.image)
+
+proc newSilky*(window: Window, builder: AtlasBuilder): Silky =
+  ## Keeps the builder's source artwork and initial scale for semantic tests.
+  result = newSilky(window, builder.atlas)
+  result.builder = builder
+  result.uiScale = builder.rasterScale
+
+proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
+  ## Mirrors the native atlas and logical dimensions in semantic tests.
+  newSilky(window, sources.build(scale))
+
+proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
+  ## Replaces the atlas between frames as in the native renderer.
+  if sk.inFrame or builder == nil:
+    raise newException(SilkyAtlasError, "Expected a new atlas between frames")
+  sk.builder = builder
+  sk.atlas = builder.atlas
+
+proc refreshAtlas*(sk: Silky) =
+  ## Refreshes the UI raster before a semantic frame.
+  if sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale):
+    sk.setAtlas(sk.builder.rebuild(sk.uiScale))
 
 proc beginUi*(sk: Silky, window: auto, size: IVec2) =
   ## Begins a new UI frame.
+  sk.refreshAtlas()
   sk.cursor = Cursor(kind: ArrowCursor)
   if sk.frames.mode == OnDemandRender:
     sk.frameHadInput = sk.frameInput.inputChanged(
