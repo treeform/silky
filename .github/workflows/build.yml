@@ -45,6 +45,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v5
+      - name: Install unzip for Windows Nim setup
+        if: runner.os == 'Windows'
+        run: choco install unzip --yes --no-progress
       - uses: treeform/setup-nim-action@v6
 
       - name: Install dependencies
