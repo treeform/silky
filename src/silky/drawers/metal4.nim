@@ -46,6 +46,8 @@ type
     pipelineState: MTLRenderPipelineState
     texture: MTLTexture
     samplers: array[bool, MTLSamplerState]
+    atlasNearestSampler: MTLSamplerState
+    atlasNearestMagnification: bool
     vertexBuffer: MTLBuffer
     vertexBufferPtr: pointer
     maxVertexCount: int
@@ -127,6 +129,8 @@ proc close*(drawer: Drawer) =
   for sampler in drawer.samplers.mitems:
     sampler.release()
     sampler = 0.MTLSamplerState
+  drawer.atlasNearestSampler.release()
+  drawer.atlasNearestSampler = 0.MTLSamplerState
   drawer.pipelineState.release()
   drawer.pipelineState = 0.MTLRenderPipelineState
   drawer.vertexBuffer.release()
@@ -407,9 +411,21 @@ proc initRenderer(state: Drawer, image: Image, size: IVec2) =
     )
     checkNil(state.samplers[nearest], "Could not create a sampler state")
 
+  samplerDescriptor.setMinFilter(MTLSamplerMinMagFilterLinear)
+  samplerDescriptor.setMagFilter(MTLSamplerMinMagFilterNearest)
+  state.atlasNearestSampler = state.ctx.device.newSamplerStateWithDescriptor(
+    samplerDescriptor
+  )
+  checkNil(state.atlasNearestSampler, "Could not create the atlas sampler state")
+
   state.viewportSize = clampViewport(size)
   state.createVertexBuffer(InitialVertexCapacity)
   state.uploadTexture(image)
+
+proc setAtlasMagnification*(drawer: Drawer, nearest: bool) =
+  ## Selects crisp atlas enlargement while keeping linear minification.
+  ## Independent image textures retain their own sampling policy.
+  drawer.atlasNearestMagnification = nearest
 
 proc uploadAtlas*(drawer: Drawer, image: Image) =
   ## Replaces the atlas texture after runtime glyph or image additions.
@@ -590,7 +606,12 @@ proc encodeDraw(
       atlasSize: target.size.vec2
     )
     encoder.setVertexBytes(uniforms.addr, sizeof(uniforms).uint, 0)
-    encoder.setFragmentSamplerState(state.samplers[target.nearest], 0)
+    let sampler =
+      if textureId == 0 and state.atlasNearestMagnification:
+        state.atlasNearestSampler
+      else:
+        state.samplers[target.nearest]
+    encoder.setFragmentSamplerState(sampler, 0)
     encoder.setFragmentTexture(target.texture, 0)
     encoder.drawPrimitives(
       MTLPrimitiveTypeTriangle,

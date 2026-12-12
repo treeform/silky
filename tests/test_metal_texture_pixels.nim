@@ -252,11 +252,43 @@ when defined(macosx) or defined(ios):
     pixels.checkPixel(8, 12, Red, "Nearest sampling keeps the texel color")
     pixels.checkPixel(24, 12, rgbx(191, 0, 64, 255), "Linear sampling blends texels")
 
+  proc checkAtlasMagnification() =
+    ## Pixel UI enlarges atlas texels without changing image or minification filters.
+    let
+      atlas = newImage(64, 1)
+      drawer = newOffscreenDrawerForTesting(atlas, Viewport)
+      texture = drawer.allocateTexture(64, 1)
+    defer: drawer.close()
+    for x in 0 ..< atlas.width:
+      atlas[x, 0] = if x mod 2 == 0: Red else: Blue
+    drawer.uploadAtlas(atlas)
+    drawer.uploadTextureRows(texture, atlas, 0, 1)
+    var vertices: seq[DrawerVertex]
+    vertices.addQuad(0, vec2(0), vec2(16, 24), vec2(0.75, 0.5))
+    vertices.addQuad(texture, vec2(16, 0), vec2(16, 24), vec2(0.75, 0.5))
+    drawer.setAtlasMagnification(true)
+    let nearestPixels = drawer.renderPixelsForTesting(atlas, vertices)
+    nearestPixels.checkPixel(8, 12, Red, "Nearest atlas magnification")
+    nearestPixels.checkPixel(24, 12, rgbx(191, 0, 64, 255),
+      "Atlas setting preserves independent image sampling")
+    drawer.setAtlasMagnification(false)
+    let linearPixels = drawer.renderPixelsForTesting(atlas, vertices)
+    linearPixels.checkPixel(8, 12, rgbx(191, 0, 64, 255),
+      "Atlas magnification returns to linear")
+    drawer.setAtlasMagnification(true)
+    for vertex in vertices.mitems:
+      if vertex.texture == 0:
+        vertex.uv.x = vertex.pos.x * 4 + 0.25
+    let minifiedPixels = drawer.renderPixelsForTesting(atlas, vertices)
+    minifiedPixels.checkPixel(8, 12, rgbx(191, 0, 64, 255),
+      "Nearest magnification preserves linear atlas minification")
+
   checkBatchOrder()
   checkRowUploads()
   checkAtlasUpdates()
   checkMasksAndClipping()
   checkTextureSampling()
+  checkAtlasMagnification()
   echo "Metal texture pixels passed: batches, uploads, atlas, masks, clipping."
   when defined(ios):
     # Complete the headless test before Windy's entry starts UIKit.
