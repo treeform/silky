@@ -51,6 +51,32 @@ The middle of each edge stretches along its length and the center fills the
 remaining space. Glyphs, natural-size sprites and corners use one texture
 pixel per framebuffer pixel.
 
+## Sharing one texture with fixed artwork
+
+Pack portraits and other fixed-resolution artwork once. Add the controls
+and UI fonts to a set of sources based on that artwork.
+
+```nim
+let art = newAtlasBuilder(2048, 4)
+if not art.addImage("portrait", readImage("portrait.png")):
+  raise newException(SilkyAtlasError, "The portrait needs a larger atlas.")
+let sources = newAtlasSources(art, 2)
+sources.addSvg("check", readFile("check.svg"), vec2(32))
+sources.addFont("Rubik-Regular.ttf", "Default", 18)
+let sk = newSilky(window, sources)
+```
+
+Treat the packed artwork as read-only. Each zoom starts with its original
+pixels and coordinates, then fills the free space with the new controls
+and glyphs. There is one GPU texture. The CPU retains the original artwork
+for later builds. If a custom renderer caches normalized texture coordinates,
+refresh them when `sk.atlas.size` changes.
+
+To replace the game artwork, prepare new sources and call
+`sk.setAtlas(sources.build(sk.uiScale))` between frames. For an interface
+that needs to keep its baked pixels at all scales, set
+`sk.autoScaleAtlas = false`.
+
 ## Packaged assets
 
 `sources.build(1.25'f).write("atlas.png")` saves an atlas at 125%.

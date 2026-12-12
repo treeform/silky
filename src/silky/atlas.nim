@@ -100,6 +100,7 @@ type
     atlasImage*: Image
     atlas*: SilkyAtlas
     sources: AtlasSources
+    ownsSources: bool
     pixelScale: float32 = 1
     mixedDensity: bool
 
@@ -370,12 +371,24 @@ proc markOccupiedEntry(builder: AtlasBuilder, x, y, width, height: int) =
     ph = height + m * 2
   builder.allocator.markRegion(px, py, pw, ph)
 
+proc checkAtlasPixels(image: Image, size: int) =
+  ## Rejects an incomplete square before copying a packed pixel buffer.
+  if image == nil or size <= 0 or image.width != size or
+    image.height != size or image.data.len div size < size:
+      raise newException(
+        SilkyAtlasError,
+        "Expected a square atlas with complete pixel data."
+      )
+
 proc newAtlasBuilderFromAtlas*(
   atlas: SilkyAtlas,
   image: Image,
   margin = 1
 ): AtlasBuilder =
   ## Live builder seeded from a loaded atlas image and entries.
+  if atlas == nil or image == nil:
+    raise newException(SilkyAtlasError, "Expected atlas metadata and pixels.")
+  image.checkAtlasPixels(image.width)
   result = AtlasBuilder(
     size: image.width,
     margin: margin,
@@ -416,6 +429,7 @@ proc growAtlas*(builder: AtlasBuilder, newSize: int) =
   ## Enlarge the atlas image and free the new border for packing.
   if newSize <= builder.size:
     return
+  builder.atlasImage.checkAtlasPixels(builder.size)
   let
     oldImage = builder.atlasImage
     image = newImage(newSize, newSize)
@@ -769,11 +783,14 @@ proc addFont*(
 
 proc packedSources(builder: AtlasBuilder): AtlasSources =
   ## Keeps the original packed pixels when no font files are available.
-  let side = round(builder.size.float32 / builder.pixelScale).int
+  let
+    side = round(builder.size.float32 / builder.pixelScale).int
+    packed = SilkyAtlas()
+  packed[] = builder.atlas[]
   result = AtlasSources(
     size: side,
     margin: builder.margin,
-    packed: builder.atlas,
+    packed: packed,
     pixels: builder.atlasImage
   )
 
@@ -856,6 +873,7 @@ proc repack(builder: AtlasBuilder, sources: AtlasSources) =
 
 proc copyBase(sources: AtlasSources): AtlasBuilder =
   ## Preserves fixed texture coordinates while packing into the free space.
+  sources.base.atlasImage.checkAtlasPixels(sources.base.size)
   let
     base = sources.base
     allocator = SkylineAllocator()
@@ -913,6 +931,7 @@ proc rebuild*(builder: AtlasBuilder, scale: float32): AtlasBuilder =
   ## Keeps the previous atlas intact until its replacement is ready.
   if builder.sources == nil:
     return builder.packedSources().build(scale)
+  builder.ownsSources = false
   builder.sources.build(scale)
 
 proc addRuntimeImage*(builder: AtlasBuilder, name: string, image: Image): bool =
@@ -924,7 +943,15 @@ proc addRuntimeImage*(builder: AtlasBuilder, name: string, image: Image): bool =
     size: vec2(image.width.float32, image.height.float32)
   )
   result = builder.packSprite(name, source, builder.pixelScale)
-  if result and builder.sources != nil:
+  if result:
+    # Detach on the first runtime edit so other windows keep their own art.
+    if builder.sources == nil:
+      builder.sources = builder.packedSources()
+    elif not builder.ownsSources:
+      let local = AtlasSources()
+      local[] = builder.sources[]
+      builder.sources = local
+    builder.ownsSources = true
     builder.sources.sprites[name] = source
 
 proc cropPixels*(
@@ -948,6 +975,8 @@ proc cropPixels*(
   elif sources.packed != nil and name in sources.packed.entries:
     let packed = sources.packed.entries[name]
     original = vec2(packed.width.float32, packed.height.float32)
+  elif sources.base != nil and name in sources.base.atlas.entries:
+    return min(crop, pixels)
   let extent = min(crop / original, vec2(1)) * pixels
   vec2(round(extent.x), round(extent.y))
 

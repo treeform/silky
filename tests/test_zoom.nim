@@ -118,6 +118,7 @@ block:
   var builder = sources.build()
   let initial = builder.atlasImage
   doAssert builder.addRuntimeImage("runtime", newImage(11, 7))
+  doAssert "runtime" notin sources.build().atlas.entries
   for i in 1 .. 16:
     let scale = i.float32 / 4
     doAssert builder.needsRebuild(scale)
@@ -144,6 +145,58 @@ block:
   doAssert builder.size == initial.width
   doAssert builder.atlasImage != initial
   doAssert builder.atlas.entries["runtime"].width == 11
+
+block:
+  echo "Testing runtime art added before a dense atlas changes scale"
+  let
+    base = newAtlasBuilder(128, 2)
+    icon = newImage(7, 5)
+    crop = vec2(3, 2)
+  icon[2, 1] = rgbx(200, 100, 50, 255)
+  doAssert base.addImage("dense", newImage(32, 32), pixelScale = 2)
+  let
+    fixed = newAtlasSources(base, 2).build(1.25'f)
+    dense = fixed.atlas.entries["dense"]
+  doAssert fixed.cropPixels("dense", dense, crop) == crop
+  let live = newAtlasBuilderFromAtlas(base.atlas, base.atlasImage)
+  doAssert live.addRuntimeImage("icon", icon)
+  let packed = live.atlas.entries["icon"]
+  doAssert live.cropPixels("icon", packed, crop) == crop * 2
+  let
+    restored = live.rebuild(1)
+    entry = restored.atlas.entries["icon"]
+  doAssert entry.width == icon.width and entry.height == icon.height
+  for y in 0 ..< icon.height:
+    for x in 0 ..< icon.width:
+      doAssert restored.atlasImage[entry.x + x, entry.y + y] == icon[x, y]
+  doAssert live.addRuntimeImage("later", icon)
+  doAssert "later" notin restored.rebuild(2).atlas.entries
+
+block:
+  echo "Testing malformed atlas images are rejected before copying"
+  let
+    base = newAtlasBuilder(64, 2)
+    sources = newAtlasSources(base, 2)
+  for image in [newImage(64, 32), newImage(32, 64)]:
+    var rejected = false
+    try:
+      discard newAtlasBuilderFromAtlas(base.atlas, image)
+    except SilkyAtlasError:
+      rejected = true
+    doAssert rejected
+  base.atlasImage.data.setLen(1)
+  var rejected = false
+  try:
+    discard sources.build()
+  except SilkyAtlasError:
+    rejected = true
+  doAssert rejected
+  rejected = false
+  try:
+    base.growAtlas(128)
+  except SilkyAtlasError:
+    rejected = true
+  doAssert rejected
 
 block:
   echo "Testing fixed artwork alongside zoomable controls and text"
