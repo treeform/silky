@@ -77,6 +77,19 @@ To replace the game artwork, prepare new sources and call
 that needs to keep its baked pixels at all scales, set
 `sk.autoScaleAtlas = false`.
 
+## Application-owned renderers
+
+When the game supplies a Silky drawer, build the atlas once with
+`let builder = sources.build(scale)`. Initialize the drawer with
+`builder.atlasImage` and call `newSilky(window, builder, drawer)`.
+Silky keeps the original sources and the initial scale for later zooms.
+
+If the game also owns the GPU texture, pass `externalAtlas = true` with
+the drawer. Set `sk.uiScale`, call `sk.refreshAtlas()` and then start
+the frame with `sk.beginUiShared(window, size)`. Upload the new `sk.image`
+before sampling it, and use the corresponding coordinates in `sk.atlas`.
+The host handles uploads for runtime image edits as well.
+
 ## Packaged assets
 
 `sources.build(1.25'f).write("atlas.png")` saves an atlas at 125%.

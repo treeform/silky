@@ -110,6 +110,10 @@ proc skipHook*(T: typedesc[FontAtlasObject], key: static string): bool =
   ## Skips runtime-only lookup tables during atlas JSON serialization.
   key == "lookup"
 
+proc rasterScale*(builder: AtlasBuilder): float32 {.inline.} =
+  ## Returns the UI scale used to rasterize this builder's sources.
+  builder.pixelScale
+
 proc rasterScale*(entry: Entry): float32 {.inline.} =
   ## Accepts older atlases that omit the sprite density.
   if entry.pixelScale > 0:

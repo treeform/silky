@@ -75,6 +75,8 @@ type
     uiScale*: float32 = 1.0
     autoScaleAtlas*: bool = true
       ## Rebuilds the main atlas when the UI scale changes.
+    externalAtlas: bool
+      ## The host reads sk.image and owns the GPU texture uploads.
     ## Multiplies 9-patch borders for a denser atlas.
     sliceScale*: int = 1
     layoutStack*: seq[LayoutScope]
@@ -117,6 +119,16 @@ type
     touchOrigin*: Vec2
       ## Logical window offset applied when the app removes safe-area insets.
     window: Window
+
+  IsolatedDrawingState = object
+    ## Suspended drawing queues and the metadata that indexes those queues.
+    layers: array[2, seq[DrawerVertex]]
+    vertexClips: array[2, seq[int]]
+    clipStack: ClipStack
+    layoutStack: seq[LayoutScope]
+    currentLayer: int
+    layerStack: seq[int]
+    inputs: TextInputs
 
 proc currentDrawLayer*(sk: Silky): int =
   sk.drawer.currentLayer
@@ -241,6 +253,33 @@ proc popClipRect*(sk: Silky) =
 proc clipRect*(sk: Silky): Rect =
   ## Returns the current clip intersection.
   sk.clipStack.clipRect()
+
+proc swapDrawingState(sk: Silky, state: var IsolatedDrawingState) =
+  ## Exchanges all state whose indices refer to the active draw queues.
+  swap(sk.drawer.layers, state.layers)
+  swap(sk.vertexClips, state.vertexClips)
+  swap(sk.clipStack, state.clipStack)
+  swap(sk.layoutStack, state.layoutStack)
+  swap(sk.drawer.currentLayer, state.currentLayer)
+  swap(sk.drawer.layerStack, state.layerStack)
+  swap(sk.inputs, state.inputs)
+
+template isolatedDrawing*(sk: Silky, bounds: Rect, body: untyped) =
+  ## Runs drawing in fresh queues and restores the caller's state on exit.
+  ## Flush isolated geometry inside the body using the active drawer.
+  ## This does not start a UI frame or isolate interactive widget state.
+  block:
+    let
+      drawingContext = sk
+      drawingBounds = bounds
+    var drawingState: IsolatedDrawingState
+    drawingContext.swapDrawingState(drawingState)
+    try:
+      drawingContext.pushLayout(drawingBounds.xy, drawingBounds.wh)
+      drawingContext.pushRawClipRect(drawingBounds)
+      body
+    finally:
+      drawingContext.swapDrawingState(drawingState)
 
 proc instanceCount*(sk: Silky): int =
   ## Returns the number of queued drawer vertices.
@@ -803,38 +842,54 @@ proc getTextSize*(sk: Silky, font: string, text: string): Vec2 {.measure.} =
   maxWidth = max(maxWidth, currentPos.x)
   vec2(maxWidth, currentPos.y)
 
-proc initSilky(window: Window, builder: AtlasBuilder): Silky =
-  ## Installs input and initializes the drawer from the packed pixels.
+proc newSilky*(
+  window: Window,
+  builder: AtlasBuilder,
+  drawer: Drawer = nil,
+  externalAtlas = false
+): Silky =
+  ## Keeps the builder's sources when embedding an already rasterized atlas.
+  ## A host using its own GPU texture can manage uploads via externalAtlas.
+  if builder == nil or (externalAtlas and drawer == nil):
+    raise newException(SilkyAtlasError, "Expected an atlas and compatible drawer")
   result = Silky()
   result.image = builder.atlasImage
   result.atlas = builder.atlas
   result.builder = builder
+  result.uiScale = builder.rasterScale
+  result.externalAtlas = externalAtlas
   result.window = window
-  result.drawer = newDrawer(window, result.image)
+  result.drawer = if drawer == nil: newDrawer(window, result.image) else: drawer
   result.inputs = newTextInputs(window)
 
 proc newSilky*(
   window: Window,
   image: Image,
-  atlas: SilkyAtlas
+  atlas: SilkyAtlas,
+  drawer: Drawer = nil
 ): Silky {.measure.} =
   ## Creates a Silky context from an already packed image and its metadata.
-  initSilky(window, newAtlasBuilderFromAtlas(atlas, image))
+  result = newSilky(window, newAtlasBuilderFromAtlas(atlas, image), drawer)
+  result.uiScale = 1
 
 proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
   ## Rebuilds from the original artwork whenever uiScale changes before beginUi.
-  result = initSilky(window, sources.build(scale))
-  result.uiScale = scale
+  newSilky(window, sources.build(scale))
 
-proc newSilky*(window: Window, atlasPngPath: string): Silky {.measure.} =
+proc newSilky*(
+  window: Window,
+  atlasPngPath: string,
+  drawer: Drawer = nil
+): Silky {.measure.} =
   ## Creates a new Silky from one atlas PNG file.
   let atlasData = readAtlas(atlasPngPath)
-  newSilky(window, atlasData.image, atlasData.atlas)
+  newSilky(window, atlasData.image, atlasData.atlas, drawer)
 
 proc uploadAtlas*(sk: Silky) =
   ## Push the current CPU atlas image to the GPU drawer.
   when not defined(useCpu):
-    sk.drawer.uploadAtlas(sk.image)
+    if not sk.externalAtlas:
+      sk.drawer.uploadAtlas(sk.image)
 
 proc uploadAtlasRegion*(sk: Silky, x, y, width, height: int) =
   ## Uploads a changed rectangle or refreshes the full atlas when required.
@@ -842,7 +897,8 @@ proc uploadAtlasRegion*(sk: Silky, x, y, width, height: int) =
     if width > 0 and height > 0:
       sk.uploadAtlas()
   elif not defined(useCpu):
-    sk.drawer.uploadAtlasRegion(sk.image, x, y, width, height)
+    if not sk.externalAtlas:
+      sk.drawer.uploadAtlasRegion(sk.image, x, y, width, height)
 
 proc allocateTexture*(sk: Silky, width, height: int, nearest = false): uint32 =
   ## Reserves independent image storage with linear or nearest-neighbor sampling.
@@ -1113,15 +1169,20 @@ proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
   if sk.inFrame or builder == nil:
     raise newException(SilkyAtlasError, "Expected a new atlas between frames")
   when not defined(useCpu):
-    sk.drawer.uploadAtlas(builder.atlasImage)
+    if not sk.externalAtlas:
+      sk.drawer.uploadAtlas(builder.atlasImage)
   sk.builder = builder
   sk.image = builder.atlasImage
   sk.atlas = builder.atlas
 
-proc beginUi*(sk: Silky, window: Window, size: IVec2) =
-  ## Begins a new UI frame.
+proc refreshAtlas*(sk: Silky) =
+  ## Refreshes the UI raster before a standalone or host-managed frame.
   if sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale):
     sk.setAtlas(sk.builder.rebuild(sk.uiScale))
+
+proc beginUi*(sk: Silky, window: Window, size: IVec2) =
+  ## Begins a new UI frame.
+  sk.refreshAtlas()
   sk.drawer.beginFrame(window, size)
   sk.beginUiShared(window, size)
 

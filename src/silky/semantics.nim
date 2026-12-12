@@ -319,6 +319,16 @@ type
       ## Logical window offset applied when the app removes safe-area insets.
     window*: Window
 
+  IsolatedDrawingState = object
+    ## Suspended drawing and semantic capture state for an isolated pass.
+    layers: array[2, seq[SilkyVertex]]
+    clipStack: ClipStack
+    layoutStack: seq[LayoutScope]
+    currentLayer: int
+    layerStack: seq[int]
+    inputs: TextInputs
+    semantic: SemanticCapture
+
 proc currentDrawLayer*(sk: Silky): int =
   sk.currentLayer
 
@@ -483,6 +493,33 @@ proc popClipRect*(sk: Silky) =
 proc clipRect*(sk: Silky): Rect =
   ## Returns the current clip intersection.
   sk.clipStack.clipRect()
+
+proc swapDrawingState(sk: Silky, state: var IsolatedDrawingState) =
+  ## Exchanges drawing queues and their layout and semantic metadata.
+  swap(sk.layers, state.layers)
+  swap(sk.clipStack, state.clipStack)
+  swap(sk.layoutStack, state.layoutStack)
+  swap(sk.currentLayer, state.currentLayer)
+  swap(sk.layerStack, state.layerStack)
+  swap(sk.inputs, state.inputs)
+  swap(sk.semantic, state.semantic)
+
+template isolatedDrawing*(sk: Silky, bounds: Rect, body: untyped) =
+  ## Runs drawing in fresh queues and restores the caller's state on exit.
+  ## Matches the native drawing scope without creating a window or GPU.
+  block:
+    let
+      drawingContext = sk
+      drawingBounds = bounds
+    var drawingState: IsolatedDrawingState
+    drawingContext.swapDrawingState(drawingState)
+    try:
+      drawingContext.semantic.reset()
+      drawingContext.pushLayout(drawingBounds.xy, drawingBounds.wh)
+      drawingContext.pushRawClipRect(drawingBounds)
+      body
+    finally:
+      drawingContext.swapDrawingState(drawingState)
 
 proc advance*(sk: Silky, amount: Vec2, spacing: float32) =
   ## Advances the current layout cursor with explicit spacing.
@@ -698,12 +735,15 @@ proc newSilky*(window: Window, atlasPngPath: string): Silky =
   result = newSilky(window, loaded.atlas)
   result.builder = newAtlasBuilderFromAtlas(loaded.atlas, loaded.image)
 
-proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
-  ## Mirrors the native atlas and logical dimensions in semantic tests.
-  let builder = sources.build(scale)
+proc newSilky*(window: Window, builder: AtlasBuilder): Silky =
+  ## Keeps the builder's source artwork and initial scale for semantic tests.
   result = newSilky(window, builder.atlas)
   result.builder = builder
-  result.uiScale = scale
+  result.uiScale = builder.rasterScale
+
+proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
+  ## Mirrors the native atlas and logical dimensions in semantic tests.
+  newSilky(window, sources.build(scale))
 
 proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
   ## Replaces the atlas between frames as in the native renderer.
@@ -712,10 +752,14 @@ proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
   sk.builder = builder
   sk.atlas = builder.atlas
 
-proc beginUi*(sk: Silky, window: auto, size: IVec2) =
-  ## Begins a new UI frame.
+proc refreshAtlas*(sk: Silky) =
+  ## Refreshes the UI raster before a semantic frame.
   if sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale):
     sk.setAtlas(sk.builder.rebuild(sk.uiScale))
+
+proc beginUi*(sk: Silky, window: auto, size: IVec2) =
+  ## Begins a new UI frame.
+  sk.refreshAtlas()
   sk.cursor = Cursor(kind: ArrowCursor)
   if sk.frames.mode == OnDemandRender:
     sk.frameHadInput = sk.frameInput.inputChanged(

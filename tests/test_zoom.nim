@@ -332,6 +332,29 @@ block:
     sk.checkQuads()
 
 block:
+  echo "Testing a host-managed atlas without a Silky GPU device"
+  privateAccess(Silky)
+  let sources = newAtlasSources(128, 2)
+  sources.addSvg(Patch, Artwork)
+  let
+    initial = sources.build(1.25'f)
+    sk = Silky(externalAtlas: true, uiScale: initial.rasterScale)
+  sk.setAtlas(initial)
+  sk.refreshAtlas()
+  doAssert sk.builder == initial
+  sk.uiScale = 2
+  sk.refreshAtlas()
+  doAssert sk.image == sk.builder.atlasImage
+  doAssert sk.atlas == sk.builder.atlas
+  doAssert sk.image != initial.atlasImage
+  sk.builder.checkPatch(2)
+  sk.addAtlasImage("portrait", newImage(16, 16))
+  sk.uiScale = 1
+  sk.refreshAtlas()
+  doAssert "portrait" in sk.atlas.entries
+  sk.builder.checkPatch(1)
+
+block:
   echo "Testing invalid zoom and malformed vector sources"
   let sources = newAtlasSources(64, 1)
   for scale in [0.0'f, -1.0'f, NaN.float32, Inf.float32]:
