@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <linearGradient id="face" gradientUnits="userSpaceOnUse" x1="16" y1="1" x2="16" y2="30">
+    <stop offset="0" stop-color="#ffc02a"/>
+    <stop offset="0.28" stop-color="#ffdf39"/>
+    <stop offset="0.61" stop-color="#ffe942"/>
+    <stop offset="0.85" stop-color="#ffda21"/>
+    <stop offset="1" stop-color="#f4a918"/>
+  </linearGradient>
+  <ellipse cx="16" cy="15.5" rx="15" ry="14.5" fill="#e19608"/>
+  <ellipse cx="16" cy="15.1" rx="14.65" ry="13.9" fill="url(#face)"/>
+  <ellipse cx="16" cy="15" rx="12.5" ry="11.8" fill="#ffe33a"/>
+  <ellipse cx="16" cy="4" rx="15.6" ry="4.2" fill="#197de9"/>
+  <ellipse cx="16" cy="3.5" rx="15.6" ry="4" fill="#36ccff"/>
+  <ellipse cx="16" cy="3.2" rx="12.1" ry="1.9" fill="#fff8aa"/>
+  <ellipse cx="16" cy="3.7" rx="11.3" ry="1.35" fill="#ffc92a"/>
+  <path d="M4.5 2.2 Q16 -0.5 27.5 2.2" fill="none" stroke="#ffffff" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M8 14 C8.2 10.9 12.5 10.7 13 14 M19 14 C19.5 10.7 23.8 10.9 24 14" fill="none" stroke="#452410" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M10.7 20 Q16 25 21.3 20" fill="none" stroke="#452410" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

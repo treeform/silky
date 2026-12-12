@@ -3,11 +3,10 @@ import
   bumpy, vmath, chroma,
   silky
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
-builder.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.write("dist/atlas.png")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
 
 let window = newWindow(
   "Panels Example",
@@ -21,7 +20,7 @@ proc snapToPixels(rect: Rect): Rect =
   ## Snap rectangle coordinates to integer pixels.
   rect(rect.x.int.float32, rect.y.int.float32, rect.w.int.float32, rect.h.int.float32)
 
-let sk = newSilky(window, "dist/atlas.png")
+let sk = newSilky(window, sources)
 
 type
   AreaLayout = enum
@@ -191,7 +190,7 @@ proc split*(area: Area, layout: AreaLayout) =
 
 proc scan*(area: Area): (Area, AreaScan, Rect) =
   ## Scan the area to find the target under mouse.
-  let mousePos = window.mousePos.vec2
+  let mousePos = sk.mousePos
   var
     targetArea: Area
     areaScan: AreaScan
@@ -313,7 +312,7 @@ proc drawAreaRecursive(area: Area, r: Rect) =
       # Handle split resizing
       let splitRect = rect(r.x, r.y + splitPos - 2, r.w, 4)
 
-      if dragArea == nil and window.mousePos.vec2.overlaps(splitRect):
+      if dragArea == nil and sk.mousePos.overlaps(splitRect):
         sk.cursor = Cursor(kind: ResizeUpDownCursor)
         if window.buttonPressed[MouseLeft]:
           dragArea = area
@@ -329,7 +328,7 @@ proc drawAreaRecursive(area: Area, r: Rect) =
 
       let splitRect = rect(r.x + splitPos - 2, r.y, 4, r.h)
 
-      if dragArea == nil and window.mousePos.vec2.overlaps(splitRect):
+      if dragArea == nil and sk.mousePos.overlaps(splitRect):
         sk.cursor = Cursor(kind: ResizeLeftRightCursor)
         if window.buttonPressed[MouseLeft]:
           dragArea = area
@@ -359,24 +358,25 @@ proc drawAreaRecursive(area: Area, r: Rect) =
       let tabRect = rect(x, r.y + 4, tabW, AreaHeaderHeight - 4)
 
       let isSelected = i == area.selectedPanelNum
-      let isHovered = window.mousePos.vec2.overlaps(tabRect)
+      let isHovered = sk.mousePos.overlaps(tabRect)
 
       # Handle tab clicks and dragging.
       if isHovered:
         if window.buttonPressed[MouseLeft]:
           area.selectedPanelNum = i
           # Only start dragging if the mouse moves 10 pixels or more.
-          maybeDragStartPos = window.mousePos.vec2
+          maybeDragStartPos = sk.mousePos
           maybeDragPanel = panel
         elif window.buttonDown[MouseLeft] and dragPanel == panel:
           # Dragging has started.
           discard
 
       if window.buttonDown[MouseLeft]:
-        if maybeDragPanel != nil and (maybeDragStartPos - window.mousePos.vec2).length() > 10:
-          dragPanel = maybeDragPanel
-          maybeDragStartPos = vec2(0, 0)
-          maybeDragPanel = nil
+        if maybeDragPanel != nil and
+          (maybeDragStartPos - sk.mousePos).length() > 10:
+            dragPanel = maybeDragPanel
+            maybeDragStartPos = vec2(0, 0)
+            maybeDragPanel = nil
       else:
         maybeDragStartPos = vec2(0, 0)
         maybeDragPanel = nil
@@ -417,12 +417,12 @@ proc drawAreaRecursive(area: Area, r: Rect) =
         text "panel.line:" & $cast[uint](activePanel) & ":" & $i:
           characters &"Scrollable line {i} for " & activePanel.name
 
-
 window.onFrame = proc() =
   ## Main frame loop.
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
 
-  sk.drawRect(vec2(0, 0), window.size.vec2, BackgroundColor)
+  sk.drawRect(vec2(0, 0), sk.size, BackgroundColor)
   sk.cursor = Cursor(kind: ArrowCursor)
 
   # Update dragging split if active.
@@ -432,10 +432,10 @@ window.onFrame = proc() =
     else:
       if dragArea.layout == Horizontal:
         sk.cursor = Cursor(kind: ResizeUpDownCursor)
-        dragArea.split = (window.mousePos.vec2.y - dragArea.rect.y) / dragArea.rect.h
+        dragArea.split = (sk.mousePos.y - dragArea.rect.y) / dragArea.rect.h
       else:
         sk.cursor = Cursor(kind: ResizeLeftRightCursor)
-        dragArea.split = (window.mousePos.vec2.x - dragArea.rect.x) / dragArea.rect.w
+        dragArea.split = (sk.mousePos.x - dragArea.rect.x) / dragArea.rect.w
       dragArea.split = clamp(dragArea.split, 0.1, 0.9)
 
   # Update dragging panel if active.
@@ -447,7 +447,7 @@ window.onFrame = proc() =
       if targetArea != nil:
         case areaScan:
           of Header:
-            let (idx, _) = targetArea.getTabInsertInfo(window.mousePos.vec2)
+            let (idx, _) = targetArea.getTabInsertInfo(sk.mousePos)
             targetArea.insertPanel(dragPanel, idx)
           of Body:
             targetArea.movePanel(dragPanel)
@@ -477,11 +477,11 @@ window.onFrame = proc() =
       showDropHighlight = true
 
       if targetArea != nil and areaScan == Header:
-         let (_, highlightRect) = targetArea.getTabInsertInfo(window.mousePos.vec2)
-         dropHighlight = highlightRect
+        let (_, highlightRect) = targetArea.getTabInsertInfo(sk.mousePos)
+        dropHighlight = highlightRect
 
   ui:
-    drawAreaRecursive(rootArea, rect(0, 1, window.size.x.float32, window.size.y.float32))
+    drawAreaRecursive(rootArea, rect(0, 1, sk.size.x, sk.size.y))
 
     # Draw drop highlight and ghost when dragging a panel.
     if showDropHighlight and dragPanel != nil:
@@ -491,7 +491,7 @@ window.onFrame = proc() =
 
       let label = dragPanel.name
       let textSize = sk.getTextSize("Default", label)
-      let ghostPos = window.mousePos.vec2 + vec2(10, 10)
+      let ghostPos = sk.mousePos + vec2(10, 10)
       rectangle "drag ghost":
         box ghostPos.x, ghostPos.y, textSize.x + 16, textSize.y + 8
         patch "tooltip.9patch", 4

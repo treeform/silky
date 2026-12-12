@@ -114,6 +114,7 @@ jobs:
           nim r tests/test_retina_atlas.nim
           nim r tests/test_shader_codegen.nim
           nim r ${{ matrix.build_flags }} tests/test_density.nim
+          nim r ${{ matrix.build_flags }} tests/test_zoom.nim
           nim r ${{ matrix.build_flags }} tests/test_decorations.nim
           nim r ${{ matrix.build_flags }} tests/test_rules.nim
           nim r ${{ matrix.build_flags }} tests/test_quotes.nim

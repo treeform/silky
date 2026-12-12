@@ -5,11 +5,10 @@ import
   bumpy, vmath, chroma,
   silky
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
-builder.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.write("dist/atlas.png")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
 
 let window = newWindow(
   "Basic Window",
@@ -19,11 +18,16 @@ let window = newWindow(
 makeContextCurrent(window)
 loadExtensions()
 
-let sk = newSilky(window, "dist/atlas.png")
+let sk = newSilky(window, sources)
 
 const
   ElementOptions = ["Fire", "Water", "Earth", "Air"]
   PowerOptions = ["Low", "Medium", "High"]
+  ScaleLabels = block:
+    var labels: array[1 .. 16, string]
+    for i in labels.low .. labels.high:
+      labels[i] = "Zoom " & $(i * 25) & "% (Ctrl +/-)"
+    labels
   TimeLineIds = [
     "time line 0",
     "time line 1",
@@ -63,13 +67,7 @@ proc returnTest() =
     characters "You will not see this."
 
 window.onFrame = proc() =
-  if sk.buttonPressed[KeyEqual] or
-    sk.buttonPressed[NumpadAdd]:
-    sk.uiScale = min(sk.uiScale + 0.25'f, 4.0'f)
-  if sk.buttonPressed[KeyMinus] or
-    sk.buttonPressed[NumpadSubtract]:
-    sk.uiScale = max(sk.uiScale - 0.25'f, 0.25'f)
-
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
 
   sk.clearScreen(rgbx(30, 30, 30, 255))
@@ -141,7 +139,7 @@ window.onFrame = proc() =
 
     text "scale readout":
       box sk.size.x - 250, 20, 230, 22
-      characters "ui scale: (+/-)"
+      characters ScaleLabels[(sk.uiScale * 4).int]
     text "time readout":
       box sk.size.x - 250, 48, 230, 22
       characters "frame time:"

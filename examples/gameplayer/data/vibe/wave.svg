@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <linearGradient id="tide" gradientUnits="userSpaceOnUse" x1="15" y1="7" x2="14" y2="29">
+    <stop offset="0" stop-color="#88d6f9"/>
+    <stop offset="0.5" stop-color="#3597cc"/>
+    <stop offset="1" stop-color="#1b6da4"/>
+  </linearGradient>
+  <path d="M2.8 28.6 C-3 12.1 7.6 -0.4 20.8 2.3 Q25.5 3.6 24.8 7 L23.3 7 C26.8 10 26.4 16 22.2 12.6 Q15 4.8 17.2 16 C18.6 23.3 24.2 25.5 30.8 26.6 Q28.6 31.1 16.7 29 C10.4 27.9 6.2 28.7 2.8 28.6 Z" fill="url(#tide)"/>
+  <path d="M2.8 26.5 C0 14 5.3 5 12.7 3.9 C16.3 2.1 23.4 3.3 23.8 6.2 L20.4 5.9 Q25 7.7 24.5 12.2 C23 13 18.7 5.8 10.1 8 Q14 8.6 14.5 10.1 Q13 11.2 5.7 13.8 C14.2 12.8 18 20 11 18.5 Q1.7 17.2 2.8 26.5 Z" fill="#ffffff"/>
+  <path d="M4.8 26.8 C6 19.4 12 17 15.7 21 Q7.1 18.5 4.8 26.8 Z M8.3 13 Q14.6 8.1 17 12 Q14.7 10.8 8.3 13 Z" fill="#d2efff"/>
+</svg>

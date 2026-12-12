@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <linearGradient id="shade" gradientUnits="userSpaceOnUse"
+      x1="32" y1="13" x2="32" y2="51">
+    <stop offset="0" stop-color="#e4433a"/>
+    <stop offset="1" stop-color="#802622"/>
+  </linearGradient>
+  <path fill="#000" d="M32.5 54.25
+    C21.5 47.6 9 36.7 9 24
+    C9 10 23.8 5.2 32.5 15.2
+    C41.2 5.2 56 10 56 24
+    C56 36.7 43.5 47.6 32.5 54.25Z"/>
+  <path fill="url(#shade)" d="M32.5 50.65
+    C22 43.8 12 35.2 12 24
+    C12 10 29 9 32.5 21.6
+    C36 9 53 10 53 24
+    C53 35.2 43 43.8 32.5 50.65Z"/>
+  <path fill="#e4433a" d="M32.5 47
+    C23 41 15 33 15 24
+    C15 14.2 26.9 13.35 29.05 21.4L32.5 31.1
+    L35.95 21.4C38.1 13.35 50 14.2 50 24
+    C50 33 42 41 32.5 47Z"/>
+  <path fill="#e96961" d="M16.2 20
+    C16.4 16.7 19.9 13.6 22.2 15.8
+    C24.5 18 21.6 23.6 18.3 23
+    Q16 22.6 16.2 20Z"/>
+</svg>

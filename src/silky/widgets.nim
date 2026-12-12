@@ -1,6 +1,7 @@
 import
   std/[tables, unicode, times, options],
-  vmath, bumpy, chroma
+  vmath, bumpy, chroma,
+  silky/atlas
 
 when defined(silkyTesting):
   import silky/[semantics, testing, profiles]
@@ -790,6 +791,11 @@ template dropDown*[T](selected: var T, options: openArray[T]) =
       popupPos = vec2(dropRect.x, dropRect.y + dropRect.h)
       popupSize = vec2(width, rowHeight * options.len.float32)
       popupRect = rect(popupPos, popupSize)
+      # Match the popup's pixel grid and leave a gap even when zoomed out.
+      scale = sk.uiScale
+      origin = vec2(round(popupPos.x * scale), round(popupPos.y * scale))
+      inset = max(2.0'f, round(sk.theme.textPadding.float32 * scale))
+      highlightWidth = round(width * scale) - inset * 2
 
     sk.pushLayout(popupPos, popupSize)
     sk.draw9Patch("dropdown.9patch", sk.theme.dropdownPatch, sk.pos, sk.size, sk.theme.dropdownPopupBgColor)
@@ -810,10 +816,21 @@ template dropDown*[T](selected: var T, options: openArray[T]) =
         selected = opt
         state.open = false
 
-      if rowHover:
-        sk.drawRect(rowRect.xy, rowRect.wh, sk.theme.menuPopupHoverColor)
-      elif isSelected:
-        sk.drawRect(rowRect.xy, rowRect.wh, sk.theme.menuPopupSelectedColor)
+      if rowHover or isSelected:
+        let
+          top = round(i.float32 * rowHeight * scale) + inset
+          bottom = round((i + 1).float32 * rowHeight * scale) - inset
+          color =
+            if rowHover:
+              sk.theme.menuPopupHoverColor
+            else:
+              sk.theme.menuPopupSelectedColor
+        if highlightWidth > 0 and bottom > top:
+          sk.drawRect(
+            (origin + vec2(inset, top)) / scale,
+            vec2(highlightWidth, bottom - top) / scale,
+            color
+          )
       let optText =
         when T is string:
           opt
@@ -1102,26 +1119,28 @@ template tooltip*(text: string) =
   if hasAnchor and "tooltip.stem" in sk.atlas.entries:
     let
       stem = sk.atlas.entries["tooltip.stem"]
-      stemW = stem.width.float32
-      stemH = stem.height.float32
-      halfH = stemH * 0.5
-      uvPos = vec2(stem.x.float32, stem.y.float32)
-      uv0 = uvPos
-      uv1 = uvPos + vec2(stemW, 0)
-      uv2 = uvPos + vec2(stemW, stemH)
-      uv3 = uvPos + vec2(0, stemH)
+      pixels = vec2(stem.width.float32, stem.height.float32)
+      stemSize = pixels / stem.rasterScale
+      half = stemSize * 0.5'f
+      uv0 = vec2(stem.x.float32, stem.y.float32)
+      uv1 = uv0 + vec2(pixels.x, 0)
+      uv2 = uv0 + pixels
+      uv3 = uv0 + vec2(0, pixels.y)
       colors = [fadeColor, fadeColor, fadeColor]
       above = anchorCenter.y < sk.pos.y + sk.size.y * 0.5
-      x = clamp(anchorCenter.x,
-        sk.pos.x + stemW * 0.5,
-        sk.pos.x + sk.size.x - stemW * 0.5)
+      x = clamp(
+        anchorCenter.x,
+        sk.pos.x + half.x,
+        sk.pos.x + sk.size.x - half.x
+      )
       cy =
         if above: sk.pos.y + 1.0
         else: sk.pos.y + sk.size.y - 1.0
-      p0 = vec2(x - stemW * 0.5, cy - halfH)
-      p1 = vec2(x + stemW * 0.5, cy - halfH)
-      p2 = vec2(x + stemW * 0.5, cy + halfH)
-      p3 = vec2(x - stemW * 0.5, cy + halfH)
+      origin = (vec2(x, cy) - half) * sk.uiScale
+      p0 = vec2(round(origin.x), round(origin.y)) / sk.uiScale
+      p1 = p0 + vec2(stemSize.x, 0)
+      p2 = p0 + stemSize
+      p3 = p0 + vec2(0, stemSize.y)
       t0 = if above: uv3 else: uv0
       t1 = if above: uv2 else: uv1
       t2 = if above: uv1 else: uv2

@@ -7,20 +7,26 @@
 
 import
   std/[strformat],
-  opengl, windy, bumpy, vmath, chroma,
+  opengl, windy, bumpy, vmath, chroma, pixie,
   silky
 
-let builder = newAtlasBuilder(2048, 4)
-builder.addDir("tests/data/", "tests/data/")
-builder.addFont("tests/data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.addFont("tests/data/IBMPlexSans-Regular.ttf", "Regular", 18.0)
-builder.addFont(
-  "tests/data/IBMPlexSans-Regular.ttf",
-  "Subpixel",
-  18.0,
-  subpixelSteps = 10
-)
-builder.write("tests/dist/atlas.png")
+const
+  FontPath = "tests/data/IBMPlexSans-Regular.ttf"
+  Sample = "The quick brown fox jumps over the lazy dog."
+
+let
+  sources = newAtlasSources(2048, 4)
+  typeface = readTypeface(FontPath)
+  regular = newFont(typeface)
+  reference = newImage(400, 24)
+regular.size = 18
+regular.paint = color(1, 1, 1, 1)
+reference.fillText(regular, Sample)
+sources.addDir("tests/data/", "tests/data/")
+sources.addImage("text", reference)
+sources.addFont(typeface, "Default", 18)
+sources.addFont(typeface, "Regular", 18)
+sources.addFont(typeface, "Subpixel", 18, subpixelSteps = 10)
 
 let window = newWindow(
   "Subpixel Text Example",
@@ -35,7 +41,7 @@ const
   Margin = 30.0f
   SliderWidth = 600.0f
 
-let sk = newSilky(window, "tests/dist/atlas.png")
+let sk = newSilky(window, sources)
 
 var textOffset = 0.0f
 
@@ -65,20 +71,30 @@ window.onFrame = proc() =
       characters "Pixel-snapped:"
     text "snapped sample":
       box Margin + textOffset, 225, 700, 24
-      characters "The quick brown fox jumps over the lazy dog."
+      characters Sample
       font "Regular"
 
     text "bilinear label":
       box Margin, 260, 300, 24
       characters "Bilinear filtered:"
-    sk.drawImage("text", vec2(Margin + textOffset, 285))
+    # Use a fractional origin to show the filtering that drawImage avoids.
+    let
+      entry = sk.atlas.entries["text"]
+      pixels = vec2(entry.width.float32, entry.height.float32)
+    sk.drawQuad(
+      vec2(Margin + textOffset, 285),
+      pixels,
+      vec2(entry.x.float32, entry.y.float32),
+      pixels,
+      rgbx(255, 255, 255, 255)
+    )
 
     text "subpixel label":
       box Margin, 320, 300, 24
       characters "Subpixel rendered:"
     text "subpixel sample":
       box Margin + textOffset, 345, 700, 24
-      characters "The quick brown fox jumps over the lazy dog."
+      characters Sample
       font "Subpixel"
 
     let ms = sk.avgFrameTime * 1000

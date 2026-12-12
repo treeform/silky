@@ -3,11 +3,10 @@ import
   bumpy, vmath, chroma,
   silky
 
-let builder = newAtlasBuilder(1024, 4)
-builder.addDir("data/", "data/")
-builder.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
-builder.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
-builder.write("dist/atlas.png")
+let sources = newAtlasSources(1024, 4)
+sources.addDir("data/", "data/")
+sources.addFont("data/IBMPlexSans-Regular.ttf", "H1", 32.0)
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18.0)
 
 let window = newWindow(
   "7GUIs",
@@ -17,7 +16,7 @@ let window = newWindow(
 makeContextCurrent(window)
 loadExtensions()
 
-let sk = newSilky(window, "dist/atlas.png")
+let sk = newSilky(window, sources)
 
 sk.theme.defaultTextColor = parseHtmlColor("#2C3E50").rgbx
 sk.theme.disabledTextColor = parseHtmlColor("#95A5A6").rgbx
@@ -83,6 +82,7 @@ proc isValidFloat(s: string): bool =
     false
 
 window.onFrame = proc() =
+  sk.handleZoom(window)
   sk.beginUI(window, window.size)
   sk.clearScreen(rgbx(30, 30, 30, 255))
 

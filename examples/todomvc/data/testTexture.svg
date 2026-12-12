@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <rect x="0" y="0" width="32" height="32" fill="#108143"/>
+  <rect x="32" y="0" width="32" height="32" fill="#4B933F"/>
+  <rect x="64" y="0" width="32" height="32" fill="#80AA3E"/>
+  <rect x="96" y="0" width="32" height="32" fill="#C7C937"/>
+  <rect x="128" y="0" width="32" height="32" fill="#FFE037"/>
+  <rect x="160" y="0" width="32" height="32" fill="#FC9A2F"/>
+  <rect x="192" y="0" width="32" height="32" fill="#E96C2A"/>
+  <rect x="224" y="0" width="32" height="32" fill="#DE4823"/>
+  <rect x="0" y="32" width="32" height="32" fill="#008061"/>
+  <rect x="32" y="32" width="32" height="32" fill="#469661"/>
+  <rect x="64" y="32" width="32" height="32" fill="#7DAC5E"/>
+  <rect x="96" y="32" width="32" height="32" fill="#C3CB5C"/>
+  <rect x="128" y="32" width="32" height="32" fill="#FFE35C"/>
+  <rect x="160" y="32" width="32" height="32" fill="#FC9C52"/>
+  <rect x="192" y="32" width="32" height="32" fill="#E96E45"/>
+  <rect x="224" y="32" width="32" height="32" fill="#DC4939"/>
+  <rect x="0" y="64" width="32" height="32" fill="#008586"/>
+  <rect x="32" y="64" width="32" height="32" fill="#419888"/>
+  <rect x="64" y="64" width="32" height="32" fill="#79B38A"/>
+  <rect x="96" y="64" width="32" height="32" fill="#C1D388"/>
+  <rect x="128" y="64" width="32" height="32" fill="#FFEC8D"/>
+  <rect x="160" y="64" width="32" height="32" fill="#F7A075"/>
+  <rect x="192" y="64" width="32" height="32" fill="#E87062"/>
+  <rect x="224" y="64" width="32" height="32" fill="#DB4854"/>
+  <rect x="0" y="96" width="32" height="32" fill="#0087B6"/>
+  <rect x="32" y="96" width="32" height="32" fill="#399BB8"/>
+  <rect x="64" y="96" width="32" height="32" fill="#72B5BE"/>
+  <rect x="96" y="96" width="32" height="32" fill="#BBD7C1"/>
+  <rect x="128" y="96" width="32" height="32" fill="#FFF7C6"/>
+  <rect x="160" y="96" width="32" height="32" fill="#EEA2A2"/>
+  <rect x="192" y="96" width="32" height="32" fill="#E47081"/>
+  <rect x="224" y="96" width="32" height="32" fill="#D74C6D"/>
+  <rect x="0" y="128" width="32" height="32" fill="#D43A70"/>
+  <rect x="32" y="128" width="32" height="32" fill="#DD5E89"/>
+  <rect x="64" y="128" width="32" height="32" fill="#E789AB"/>
+  <rect x="96" y="128" width="32" height="32" fill="#F6C6D4"/>
+  <rect x="128" y="128" width="32" height="32" fill="#FBEAF0"/>
+  <rect x="160" y="128" width="32" height="32" fill="#A0A1A5"/>
+  <rect x="192" y="128" width="32" height="32" fill="#6A6E71"/>
+  <rect x="224" y="128" width="32" height="32" fill="#47484A"/>
+  <rect x="0" y="160" width="32" height="32" fill="#923470"/>
+  <rect x="32" y="160" width="32" height="32" fill="#925187"/>
+  <rect x="64" y="160" width="32" height="32" fill="#9377A8"/>
+  <rect x="96" y="160" width="32" height="32" fill="#91A7D0"/>
+  <rect x="128" y="160" width="32" height="32" fill="#EBA5BF"/>
+  <rect x="160" y="160" width="32" height="32" fill="#9C7D8D"/>
+  <rect x="192" y="160" width="32" height="32" fill="#695C65"/>
+  <rect x="224" y="160" width="32" height="32" fill="#454046"/>
+  <rect x="0" y="192" width="32" height="32" fill="#632F6F"/>
+  <rect x="32" y="192" width="32" height="32" fill="#624A86"/>
+  <rect x="64" y="192" width="32" height="32" fill="#5D69A3"/>
+  <rect x="96" y="192" width="32" height="32" fill="#578FCA"/>
+  <rect x="128" y="192" width="32" height="32" fill="#E0719B"/>
+  <rect x="160" y="192" width="32" height="32" fill="#99617A"/>
+  <rect x="192" y="192" width="32" height="32" fill="#694E5D"/>
+  <rect x="224" y="192" width="32" height="32" fill="#453841"/>
+  <rect x="0" y="224" width="32" height="32" fill="#3F2A6F"/>
+  <rect x="32" y="224" width="32" height="32" fill="#394484"/>
+  <rect x="64" y="224" width="32" height="32" fill="#2D5CA0"/>
+  <rect x="96" y="224" width="32" height="32" fill="#1F7DC3"/>
+  <rect x="128" y="224" width="32" height="32" fill="#D94D7E"/>
+  <rect x="160" y="224" width="32" height="32" fill="#954868"/>
+  <rect x="192" y="224" width="32" height="32" fill="#663F52"/>
+  <rect x="224" y="224" width="32" height="32" fill="#46303D"/>
+  <path stroke="#ffffff" stroke-width="2" fill="none"
+    d="M0 0v256M0 0h256
+       M32 0v256M0 32h256
+       M64 0v256M0 64h256
+       M96 0v256M0 96h256
+       M128 0v256M0 128h256
+       M160 0v256M0 160h256
+       M192 0v256M0 192h256
+       M224 0v256M0 224h256
+       M256 0v256H0"/>
+  <path stroke="#000000" stroke-width="2" stroke-opacity="0.3" fill="none"
+    d="M16 0v256M0 16h256
+       M48 0v256M0 48h256
+       M80 0v256M0 80h256
+       M112 0v256M0 112h256
+       M144 0v256M0 144h256
+       M176 0v256M0 176h256
+       M208 0v256M0 208h256
+       M240 0v256M0 240h256"/>
+  <g stroke="#ffffff" stroke-width="1.5" fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M8 27m-3 0l3-7 3 7m-5-2h4
+             M40 27m-3 0l3-7 3 7m-5-2h4
+             M72 27m-3 0l3-7 3 7m-5-2h4
+             M104 27m-3 0l3-7 3 7m-5-2h4
+             M136 27m-3 0l3-7 3 7m-5-2h4
+             M168 27m-3 0l3-7 3 7m-5-2h4
+             M200 27m-3 0l3-7 3 7m-5-2h4
+             M232 27m-3 0l3-7 3 7m-5-2h4"/>
+    <path d="M8 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M40 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M72 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M104 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M136 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M168 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M200 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z
+             M232 59m-2 0v-7h2.5a1.75 1.75 0 0 1 0 3.5h-2.5h3a1.75 1.75 0 0 1 0 3.5z"/>
+    <path d="M8 91m2-6q-5-3-5 2.5t5 2.5
+             M40 91m2-6q-5-3-5 2.5t5 2.5
+             M72 91m2-6q-5-3-5 2.5t5 2.5
+             M104 91m2-6q-5-3-5 2.5t5 2.5
+             M136 91m2-6q-5-3-5 2.5t5 2.5
+             M168 91m2-6q-5-3-5 2.5t5 2.5
+             M200 91m2-6q-5-3-5 2.5t5 2.5
+             M232 91m2-6q-5-3-5 2.5t5 2.5"/>
+    <path d="M8 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M40 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M72 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M104 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M136 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M168 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M200 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z
+             M232 123m-2 0v-7h1q4 0 4 3.5t-4 3.5z"/>
+    <path d="M8 155m2 0h-4v-7h4m-4 3.5h3.5
+             M40 155m2 0h-4v-7h4m-4 3.5h3.5
+             M72 155m2 0h-4v-7h4m-4 3.5h3.5
+             M104 155m2 0h-4v-7h4m-4 3.5h3.5
+             M136 155m2 0h-4v-7h4m-4 3.5h3.5
+             M168 155m2 0h-4v-7h4m-4 3.5h3.5
+             M200 155m2 0h-4v-7h4m-4 3.5h3.5
+             M232 155m2 0h-4v-7h4m-4 3.5h3.5"/>
+    <path d="M8 187m-2 0v-7h4m-4 3.5h3.5
+             M40 187m-2 0v-7h4m-4 3.5h3.5
+             M72 187m-2 0v-7h4m-4 3.5h3.5
+             M104 187m-2 0v-7h4m-4 3.5h3.5
+             M136 187m-2 0v-7h4m-4 3.5h3.5
+             M168 187m-2 0v-7h4m-4 3.5h3.5
+             M200 187m-2 0v-7h4m-4 3.5h3.5
+             M232 187m-2 0v-7h4m-4 3.5h3.5"/>
+    <path d="M8 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M40 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M72 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M104 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M136 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M168 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M200 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2
+             M232 219m2-6q-5-3-5 2.5t5 2.5v-2.5h-2"/>
+    <path d="M8 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M40 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M72 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M104 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M136 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M168 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M200 251m-2.5 0v-7m0 3.5h5m0-3.5v7
+             M232 251m-2.5 0v-7m0 3.5h5m0-3.5v7"/>
+  </g>
+</svg>

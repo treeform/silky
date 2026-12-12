@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <rect x="1" y="1" width="30" height="30" rx="3" fill="#8e24aa"/>
+  <rect x="1" y="1" width="28.5" height="28.5" rx="3" fill="#ab47bc"/>
+  <linearGradient id="pearl" gradientUnits="userSpaceOnUse" x1="16" y1="5" x2="16" y2="26">
+    <stop offset="0" stop-color="#fafafa"/>
+    <stop offset="1" stop-color="#eeeeee"/>
+  </linearGradient>
+  <path d="M16 9.33 C13.04 4.15 6.38 4.15 5.12 9.63 C3.42 16.73 10.82 22.65 16 26.35 C21.18 22.65 28.58 16.73 26.88 9.63 C25.62 4.15 18.96 4.15 16 9.33 Z" fill="url(#pearl)"/>
+</svg>

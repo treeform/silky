@@ -1,5 +1,5 @@
 import
-  std/[importutils, math, os, tables],
+  std/[importutils, math, os, tables, unicode],
   bumpy, pixie, vmath,
   silky
 
@@ -20,6 +20,7 @@ proc newTextFixture(builder: AtlasBuilder, density: float32): Silky =
   ## Queues native glyph vertices without creating a window or GPU.
   privateAccess(Silky)
   result = Silky(
+    builder: builder,
     atlas: builder.atlas,
     image: builder.atlasImage,
     uiScale: density,
@@ -54,6 +55,65 @@ proc assertPixelQuads(sk: Silky) =
       texture = vertices[i + 2].uv - vertices[i].uv
     doAssert close(physical.x, texture.x), $physical & " != " & $texture
     doAssert close(physical.y, texture.y), $physical & " != " & $texture
+
+block:
+  echo "Testing on-demand glyphs, first-frame vertices and atlas growth"
+  let sources = newAtlasSources(32, 1)
+  sources.addFont(
+    FontPath,
+    "Default",
+    17,
+    @["?", "A"],
+    subpixelSteps = 3,
+    dynamic = true
+  )
+  let
+    builder = sources.build(1.25)
+    sk = newTextFixture(builder, 1.25)
+    font = builder.atlas.fonts["Default"]
+    originalSize = builder.size
+    origin = vec2(8, 12)
+    ink = rgbx(255, 255, 255, 255)
+  const Sample = "AVéWgijMN0123456789"
+  doAssert font.lookup.kerning.len == 0
+  let measured = sk.getTextSize("Default", Sample)
+  doAssert font.entries.len == 2
+  doAssert not builder.takeGlyphUpdate().success
+  doAssert font.lookupKerning(Rune('A'), Rune('V')) != 0
+  let drawn = sk.drawText("Default", Sample, origin, ink)
+  doAssert close(drawn.x, measured.x)
+  doAssert builder.size > originalSize
+  doAssert sk.drawer.layers[NormalLayer].len == Sample.runeLen * 6
+  sk.assertPixelQuads()
+  let dirty = builder.takeGlyphUpdate()
+  doAssert dirty.success
+  for glyph, variants in font.entries:
+    if glyph in ["A", "?"]:
+      continue
+    doAssert variants.len == 3
+    for entry in variants:
+      doAssert entry.x >= dirty.x and entry.y >= dirty.y
+      doAssert entry.x + round(entry.boundsWidth * 1.25).int <=
+        dirty.x + dirty.width
+      doAssert entry.y + round(entry.boundsHeight * 1.25).int <=
+        dirty.y + dirty.height
+  doAssert font.entries.len == Sample.runeLen + 1
+  let previous = sk.drawer.layers[NormalLayer]
+  sk.drawer.layers[NormalLayer].setLen(0)
+  discard sk.drawText("Default", Sample, origin, ink)
+  doAssert sk.drawer.layers[NormalLayer] == previous
+  var missing: ptr LetterEntry
+  doAssert builder.lookupLetter(font, Rune(0x10FFFF), 0, missing)
+  doAssert missing[] == font.entries["?"][0]
+  doAssert not builder.takeGlyphUpdate().success
+  let zoomed = builder.rebuild(2)
+  doAssert zoomed.atlas.fonts["Default"].entries.len == 2
+  doAssert "é" in font.entries
+  let
+    copy = newAtlasSources(builder, 1).build()
+    copied = copy.atlas.fonts["Default"]
+  doAssert copy.lookupLetter(copied, Rune('B'), 0, missing)
+  doAssert "B" in copied.entries and "B" notin font.entries
 
 block:
   echo "Testing exact-scale font rasterization and native text vertices"

@@ -1,5 +1,5 @@
 import
-  std/[importutils, tables],
+  std/[importutils, math, tables],
   bumpy, pixie, vmath, windy,
   silky, silky/internal/inputs
 
@@ -12,7 +12,7 @@ proc close(a, b: float32): bool =
   abs(a - b) < 0.001
 
 proc fixture(builder: AtlasBuilder, density: float32): Silky =
-  ## Queues native button vertices without a platform window or GPU.
+  ## Queues native widget vertices without a platform window or GPU.
   result = Silky(
     atlas: builder.atlas,
     image: builder.atlasImage,
@@ -84,4 +84,45 @@ block:
     doAssert close(legacy.y, reference.glyphPosition().y)
     doAssert close(sk.at.y, origin.y + textSize.y + padding * 3 + spacing)
 
-echo "All native button vertex tests passed."
+block:
+  echo "Testing dropdown highlights stay inside the popup border"
+  const Skin = "examples/basicwindow/data/"
+  let sources = newAtlasSources(256, 2)
+  for name in ["dropdown.9patch", "droparrow"]:
+    sources.addSvg(name, readFile(Skin & name & ".svg"))
+  sources.addFont(FontPath, "Default", 18, @["A", "B"])
+  for step in 1 .. 16:
+    var selected = "B"
+    let
+      density = step.float32 / 4
+      sk = fixture(sources.build(density), density)
+      window = sk.window
+      padding = sk.theme.padding.float32
+      height = sk.atlas.fonts["Default"].lineHeight + padding * 2
+      width = sk.size.x - padding * 3
+      colors = [sk.theme.menuPopupHoverColor, sk.theme.menuPopupSelectedColor]
+      id = cast[uint](addr selected)
+    dropDownStates[id] = DropDownState(open: true)
+    # Hover the first row in the margin while the last row is selected.
+    sk.mousePos = vec2(1, height * 1.5)
+    for frame in 0 ..< 2:
+      sk.clear()
+      sk.at = vec2(0)
+      dropDown(selected, ["A", "B"])
+      sk.interactor.endInteractions()
+    dropDownStates.del(id)
+
+    for i, color in colors:
+      let top = height * (i + 1).float32
+      var count = 0
+      for vertex in sk.drawer.layers[PopupsLayer]:
+        if vertex.color == color:
+          inc count
+          let pos = vertex.pos
+          doAssert pos.x > 2 and pos.x < width - 2
+          doAssert pos.y > top + 2 and pos.y < top + height - 2
+          doAssert close(pos.x * density, round(pos.x * density))
+          doAssert close(pos.y * density, round(pos.y * density))
+      doAssert count == 6, "Each highlight must draw one quad."
+
+echo "All native widget vertex tests passed."

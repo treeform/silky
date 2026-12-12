@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <ellipse cx="16" cy="15.7" rx="13.6" ry="14.5" fill="#bbb7b4"/>
+  <ellipse cx="16" cy="15.3" rx="13.1" ry="13.8" fill="#fffdf6"/>
+  <circle cx="5.3" cy="5.7" r="4.1" fill="#e6280f"/>
+  <circle cx="3.1" cy="9.1" r="2.9" fill="#e6280f"/>
+  <circle cx="8.5" cy="4.4" r="3.1" fill="#fa4e13"/>
+  <circle cx="26.7" cy="5.7" r="4.1" fill="#e6280f"/>
+  <circle cx="28.9" cy="9.1" r="2.9" fill="#e6280f"/>
+  <circle cx="23.5" cy="4.4" r="3.1" fill="#fa4e13"/>
+  <path d="M8.4 9.3 Q11 6.2 13.1 8.3 M18.9 8.3 Q21 6.2 23.6 9.3" fill="none" stroke="#452410" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"/>
+  <ellipse cx="11.4" cy="12.6" rx="1.9" ry="2.2" fill="#452410"/>
+  <circle cx="10.950000000000001" cy="11.68" r="0.59" fill="#fff7b0"/>
+  <ellipse cx="20.6" cy="12.6" rx="1.9" ry="2.2" fill="#452410"/>
+  <circle cx="20.150000000000002" cy="11.68" r="0.59" fill="#fff7b0"/>
+  <ellipse cx="7.5" cy="17.9" rx="2.8" ry="2.45" fill="#f9a798"/>
+  <ellipse cx="24.5" cy="17.9" rx="2.8" ry="2.45" fill="#f9a798"/>
+  <circle cx="16" cy="17.4" r="4.6" fill="#bc200a"/>
+  <circle cx="16" cy="16.8" r="4.2" fill="#ef3212"/>
+  <ellipse cx="14.6" cy="14.9" rx="1.4" ry="0.85" fill="#ffb281"/>
+  <path d="M9.8 21.5 Q16 28.7 22.2 21.5" fill="none" stroke="#f03512" stroke-width="3.9" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M9.9 21.5 Q16 27.9 22.1 21.5" fill="none" stroke="#452410" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

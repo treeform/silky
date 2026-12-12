@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="33" height="34" viewBox="0 0 33 34">
+  <linearGradient id="shade" gradientUnits="userSpaceOnUse" x1="0" y1="1" x2="0" y2="33">
+    <stop offset="0" stop-color="#4d4d4d"/>
+    <stop offset="0.21" stop-color="#2e2e2e"/>
+    <stop offset="0.9" stop-color="#2e2e2e"/>
+    <stop offset="1" stop-color="#191919"/>
+  </linearGradient>
+  <rect x="1" y="1" width="31" height="32" rx="3" fill="url(#shade)"/>
+  <rect x="2" y="2" width="29" height="30" rx="2" fill="#191919"/>
+  <rect x="3" y="3" width="27" height="28" rx="2" fill="#090909"/>
+  <rect x="4" y="4" width="25" height="26" rx="2" fill="#000000"/>
+  <linearGradient id="highlight" gradientUnits="userSpaceOnUse" x1="0" y1="2" x2="0" y2="7">
+    <stop offset="0" stop-color="rgba(255,255,255,0.22)"/>
+    <stop offset="1" stop-color="rgba(255,255,255,0)"/>
+  </linearGradient>
+  <rect x="2" y="2" width="29" height="5" rx="1" fill="url(#highlight)"/>
+</svg>

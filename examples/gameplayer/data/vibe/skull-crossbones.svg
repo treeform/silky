@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32">
+  <path d="M7 4L28 25C32 24 33 30 29 29C30 33 24 33 25 28L4 7C0 8 -1 2 3 3C2 -1 8 -1 7 4Z" fill="#8abfd1"/>
+  <path d="M25 4L4 25C0 24 -1 30 3 29C2 33 8 33 7 28L28 7C32 8 33 2 29 3C30 -1 24 -1 25 4Z" fill="#8abfd1"/>
+  <path d="M6 3L29 26Q32 27 28 28Q28 32 26 29L3 6Q0 4 4 4Q4 0 6 3ZM26 3L3 26Q0 27 4 28Q4 32 6 29L29 6Q32 4 28 4Q28 0 26 3Z" fill="#c8dee9"/>
+  <path d="M16 6C0 6 3 24 10.5 23L11 25Q16 28 21 25L21.5 23C29 24 32 6 16 6Z" fill="#c8dee9"/>
+  <path d="M16 6C4 6 2 20 9 22H11L11.6 24.5Q16 26 20.4 24.5L21 22H23C30 20 28 6 16 6Z" fill="#e1e7ea"/>
+  <circle cx="11.2" cy="16.7" r="3.2" fill="#424242"/>
+  <circle cx="20.8" cy="16.7" r="3.2" fill="#424242"/>
+  <path d="M14.7 21Q15.9 16 17.3 21L16 20.7Z" fill="#424242"/>
+  <path d="M13.8 23.5V26M16 23.5V26M18.2 23.5V26" stroke="#84b0c1" stroke-width="0.9" stroke-linecap="round" fill="none"/>
+  <path d="M9.5 11Q12 8 15 8" fill="none" stroke="#ffffff" stroke-width="1.4" stroke-linecap="round"/>
+</svg>

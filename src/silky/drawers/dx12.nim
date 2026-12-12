@@ -251,12 +251,30 @@ proc uploadTextureRows*(drawer: Drawer, texture: uint32, image: Image,
   if rowCount > 0:
     drawer.uploadRows(target, image, firstRow, rowCount)
 
-proc deleteTexture*(drawer: Drawer, texture: uint32) =
-  if texture in drawer.textures:
-    let target = drawer.textures[texture]
+proc destroyTexture(target: DrawerTexture) =
+  ## Releases the texture and the heap that holds its shader resource view.
+  if target.resource != nil:
     target.srvHeap.release()
     target.resource.release()
+
+proc deleteTexture*(drawer: Drawer, texture: uint32) =
+  ## Releases an independent image texture if it is still registered.
+  if texture in drawer.textures:
+    destroyTexture(drawer.textures[texture])
     drawer.textures.del(texture)
+
+proc uploadAtlas*(drawer: Drawer, image: Image) =
+  ## Refreshes the atlas in place or replaces it when its dimensions change.
+  if image.isNil or image.width <= 0 or image.height <= 0:
+    raise newException(SilkyError, "Cannot upload an empty atlas image.")
+  if drawer.atlas.size == ivec2(image.width.int32, image.height.int32):
+    drawer.uploadRows(drawer.atlas, image, 0, image.height)
+    return
+  var replacement = drawer.newTexture(image.width, image.height)
+  defer:
+    destroyTexture(replacement)
+  drawer.uploadRows(replacement, image, 0, image.height)
+  swap(drawer.atlas, replacement)
 
 proc createSamplers(drawer: Drawer) =
   var heapDesc = D3D12_DESCRIPTOR_HEAP_DESC(
@@ -521,8 +539,7 @@ proc initRenderer(state: Drawer, image: Image, size: IVec2) =
   state.viewportSize = safeSize
   state.createVertexBuffer(InitialVertexCapacity)
   state.createSamplers()
-  state.atlas = state.newTexture(image.width, image.height)
-  state.uploadRows(state.atlas, image, 0, image.height)
+  state.uploadAtlas(image)
 
 proc newDrawer*(window: Window, image: Image): Drawer =
   ## Creates a new DX12 drawer and eagerly initializes its resources.
