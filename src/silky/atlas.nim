@@ -43,11 +43,15 @@ type
   GlyphEntries* = ref object
     ## Runtime reference to the stored variants for one glyph.
     entries*: seq[LetterEntry]
+    pending: bool
+      ## Only the logical advance is available until the first draw.
 
   GlyphLookup* = object
-    ## Runtime lookup tables for allocation-free Unicode text rendering.
+    ## Keeps cached glyphs and pair adjustments out of the serialized atlas.
     entries*: Table[Rune, GlyphEntries]
     kerning*: Table[uint64, float32]
+    typeface: Typeface
+    columnWidth: float32
 
   FontAtlas* = ref object
     ## The font atlas that is used to draw text.
@@ -80,6 +84,7 @@ type
     size: float32
     chars: seq[string]
     subpixelSteps: int
+    dynamic, monospace: bool
 
   AtlasSources* = ref object
     ## Keeps original assets for rebuilding a UI at any pixel density.
@@ -103,6 +108,7 @@ type
     ownsSources: bool
     pixelScale: float32 = 1
     mixedDensity: bool
+    glyphUpdate: AllocationResult
 
   FontAtlasObject = typeof(FontAtlas()[])
 
@@ -182,33 +188,75 @@ proc rebuildGlyphLookups*(atlas: SilkyAtlas) =
   for fontAtlas in atlas.fonts.mvalues:
     fontAtlas.rebuildGlyphLookups()
 
+proc glyphAdvance(
+  font: FontAtlas,
+  typeface: Typeface,
+  rune: Rune
+): float32 =
+  ## Keeps fallback glyphs on the same grid without widening combining marks.
+  result = typeface.getAdvance(rune) * (font.size / typeface.scale)
+  if font.lookup.columnWidth > 0 and result != 0:
+    result = font.lookup.columnWidth
+
+proc measureGlyph(font: FontAtlas, rune: Rune): GlyphEntries =
+  ## Measures missing glyphs without rasterizing offscreen text.
+  let typeface = font.lookup.typeface
+  if typeface == nil or rune.int < 32 or rune.int == 127 or
+    typeface.fallbackTypeface(rune) == nil:
+      return nil
+  result = GlyphEntries(
+    entries: @[LetterEntry(advance: font.glyphAdvance(typeface, rune))],
+    pending: true
+  )
+  font.lookup.entries[rune] = result
+
+proc resolveGlyph(font: FontAtlas, rune: Rune): GlyphEntries {.inline.} =
+  ## Returns cached metrics or measures a new character on first use.
+  result = font.lookup.entries.getOrDefault(rune)
+  if result == nil:
+    result = font.measureGlyph(rune)
+
+proc selectVariant(
+  font: FontAtlas,
+  glyph: GlyphEntries,
+  variant: int,
+  entry: var ptr LetterEntry
+): bool {.inline.} =
+  ## Falls back to the first question mark variant for unsupported runes.
+  if glyph != nil and glyph.entries.len > 0:
+    entry = unsafeAddr glyph.entries[min(variant, glyph.entries.high)]
+    return true
+  let fallback = font.lookup.entries.getOrDefault(Rune('?'))
+  if fallback != nil and fallback.entries.len > 0:
+    entry = unsafeAddr fallback.entries[0]
+    return true
+
 proc lookupLetter*(
   fontAtlas: FontAtlas,
   rune: Rune,
   variant: int,
   entry: var ptr LetterEntry
 ): bool {.inline.} =
-  ## Looks up one glyph entry without allocating a string key.
-  if rune in fontAtlas.lookup.entries:
-    let glyphEntries = fontAtlas.lookup.entries[rune]
-    if glyphEntries.entries.len > 0:
-      entry = unsafeAddr glyphEntries.entries[
-        min(variant, glyphEntries.entries.len - 1)
-      ]
-      return true
-
-  let fallback = Rune(63)
-  if fallback in fontAtlas.lookup.entries:
-    let glyphEntries = fontAtlas.lookup.entries[fallback]
-    if glyphEntries.entries.len > 0:
-      entry = unsafeAddr glyphEntries.entries[0]
-      return true
-
-  false
+  ## Returns layout metrics even before a dynamic glyph has been drawn.
+  ## Use the builder overload when texture coordinates are needed.
+  fontAtlas.selectVariant(fontAtlas.resolveGlyph(rune), variant, entry)
 
 proc lookupKerning*(fontAtlas: FontAtlas, left, right: Rune): float32 {.inline.} =
-  ## Looks up kerning between two glyphs without allocating string keys.
-  fontAtlas.lookup.kerning.getOrDefault(kerningKey(left, right))
+  ## Caches only pairs encountered in text for fonts with a live typeface.
+  const MaxCachedPairs = 8192
+  let
+    key = kerningKey(left, right)
+    typeface = fontAtlas.lookup.typeface
+  if typeface == nil:
+    return fontAtlas.lookup.kerning.getOrDefault(key)
+  if fontAtlas.lookup.columnWidth > 0:
+    return 0
+  fontAtlas.lookup.kerning.withValue(key, value):
+    return value[]
+  result = typeface.getKerningAdjustment(left, right) *
+    (fontAtlas.size / typeface.scale)
+  if fontAtlas.lookup.kerning.len < MaxCachedPairs:
+    fontAtlas.lookup.kerning[key] = result
 
 proc newAtlasBuilder*(size, margin: int): AtlasBuilder =
   ## Generate a pixel atlas from the given directories.
@@ -635,6 +683,153 @@ proc finiteBounds(bounds: Rect): Rect =
   else:
     rect(0, 0, 0, 0)
 
+proc markGlyph(builder: AtlasBuilder, area: AllocationResult) =
+  ## Combines this frame's new glyphs into a single texture update.
+  let old = builder.glyphUpdate
+  if not old.success:
+    builder.glyphUpdate = area
+    return
+  let
+    x = min(old.x, area.x)
+    y = min(old.y, area.y)
+  builder.glyphUpdate = AllocationResult(
+    success: true,
+    x: x,
+    y: y,
+    width: max(old.x + old.width, area.x + area.width) - x,
+    height: max(old.y + old.height, area.y + area.height) - y
+  )
+
+proc takeGlyphUpdate*(builder: AtlasBuilder): AllocationResult =
+  ## Consumes the region to upload before drawing the current frame.
+  if builder != nil:
+    result = builder.glyphUpdate
+    builder.glyphUpdate = AllocationResult()
+
+proc packGlyph(
+  builder: AtlasBuilder,
+  font: FontAtlas,
+  typeface: Typeface,
+  rune: Rune,
+  advance: float32,
+  track: bool
+): seq[LetterEntry] =
+  ## Packs all physical variants of a glyph at the current density.
+  let
+    density = font.rasterScale
+    numVariants = max(1, font.subpixelSteps)
+    glyphPath = typeface.getGlyphPath(rune)
+    scaleMat = scale(vec2(font.size * density / typeface.scale))
+    baseBounds = glyphPath.computeBounds(scaleMat).snapToPixels().finiteBounds()
+  result = newSeq[LetterEntry](numVariants)
+  for variant in 0 ..< numVariants:
+    # Shifted outlines may need one more pixel on the right.
+    let
+      width = baseBounds.w.ceil.int + int(variant > 0 and baseBounds.w > 0)
+      height = baseBounds.h.ceil.int
+    result[variant] = LetterEntry(
+      boundsX: baseBounds.x / density,
+      boundsY: baseBounds.y / density,
+      boundsWidth: width.float32 / density,
+      boundsHeight: height.float32 / density,
+      advance: advance
+    )
+    if width > 0 and height > 0:
+      let
+        glyphImage = newImage(width, height)
+        subpixelOffset = variant.float32 / numVariants.float32
+        origin = vec2(-baseBounds.x + subpixelOffset, -baseBounds.y)
+      glyphImage.fillPath(
+        glyphPath,
+        color(1, 1, 1, 1),
+        translate(origin) * scaleMat
+      )
+      let allocation = builder.allocate(glyphImage.width, glyphImage.height)
+      if not allocation.success:
+        raise newException(
+          SilkyAtlasError,
+          "Atlas too small for glyph " & $rune & " variant " & $variant
+        )
+      builder.atlasImage.draw(
+        glyphImage,
+        translate(vec2(allocation.x.float32, allocation.y.float32)),
+        OverwriteBlend
+      )
+      if track:
+        builder.markGlyph(allocation)
+      result[variant].x = allocation.x
+      result[variant].y = allocation.y
+
+proc lookupLetter*(
+  builder: AtlasBuilder,
+  font: FontAtlas,
+  rune: Rune,
+  variant: int,
+  entry: var ptr LetterEntry
+): bool =
+  ## Packs a new glyph on its first draw, preserving all existing UVs.
+  let glyph = font.resolveGlyph(rune)
+  if builder != nil and glyph != nil and glyph.pending:
+    glyph.entries = builder.packGlyph(
+      font,
+      font.lookup.typeface,
+      rune,
+      glyph.entries[0].advance,
+      true
+    )
+    glyph.pending = false
+    font.entries[$rune] = glyph.entries
+  font.selectVariant(glyph, variant, entry)
+
+proc addKerning(font: FontAtlas, typeface: Typeface) =
+  ## Stores all pairs only for static atlases without a runtime typeface.
+  let logicalScale = font.size / typeface.scale
+  for left, entries in font.entries.mpairs:
+    let rune = left.runeAt(0)
+    for right in font.entries.keys:
+      let adjustment = typeface.getKerningAdjustment(rune, right.runeAt(0))
+      if adjustment != 0:
+        entries[0].kerning[right] = adjustment * logicalScale
+
+proc packFont(
+  builder: AtlasBuilder,
+  name: string,
+  source: FontSource,
+  pixelScale: float32
+) =
+  ## Packs the initial glyphs and metrics for one font style.
+  checkScale(pixelScale)
+  let
+    typeface = source.typeface
+    fontAtlas = FontAtlas(
+      size: source.size,
+      subpixelSteps: source.subpixelSteps,
+      pixelScale: pixelScale
+    )
+    logicalScale = source.size / typeface.scale
+  fontAtlas.lineHeight =
+    (typeface.ascent - typeface.descent + typeface.lineGap) * logicalScale
+  fontAtlas.ascent = typeface.ascent * logicalScale
+  fontAtlas.descent = typeface.descent * logicalScale
+  fontAtlas.lineGap = typeface.lineGap * logicalScale
+  if source.dynamic:
+    fontAtlas.lookup.typeface = typeface
+  if source.monospace:
+    fontAtlas.lookup.columnWidth = typeface.getAdvance(Rune(' ')) * logicalScale
+  for glyphStr in source.chars:
+    let rune = glyphStr.runeAt(0)
+    fontAtlas.entries[glyphStr] = builder.packGlyph(
+      fontAtlas,
+      typeface,
+      rune,
+      fontAtlas.glyphAdvance(typeface, rune),
+      false
+    )
+  if not source.dynamic and not source.monospace:
+    fontAtlas.addKerning(typeface)
+  fontAtlas.rebuildGlyphLookups()
+  builder.atlas.fonts[name] = fontAtlas
+
 proc addFont*(
   builder: AtlasBuilder,
   typeface: Typeface,
@@ -645,95 +840,13 @@ proc addFont*(
   pixelScale: float32 = 1
 ) =
   ## Rasterizes a font at pixelScale with logical layout metrics.
-  checkScale(pixelScale)
-  let
-    density = pixelScale.float32
-    fontAtlas = FontAtlas()
-  fontAtlas.size = size
-  fontAtlas.subpixelSteps = subpixelSteps
-  fontAtlas.pixelScale = pixelScale
-  let fontObj = newFont(typeface)
-  fontObj.size = size
-  let logicalScale = fontObj.scale
-  fontAtlas.lineHeight =
-    (typeface.ascent - typeface.descent + typeface.lineGap) * logicalScale
-  fontAtlas.ascent = typeface.ascent * logicalScale
-  fontAtlas.descent = typeface.descent * logicalScale
-  fontAtlas.lineGap = typeface.lineGap * logicalScale
-  fontObj.size = size * density
-  # If subpixelSteps > 0, generates multiple versions of each glyph shifted by 1/subpixelSteps pixels.
-  # For example, subpixelSteps=10 generates 10 versions per glyph at 0.0, 0.1, 0.2, ... 0.9 pixel offsets.
-  let numVariants = if subpixelSteps > 0: subpixelSteps else: 1
-
-  for glyphStr in chars:
-    let
-      rune = glyphStr.runeAt(0)
-      glyphPath = typeface.getGlyphPath(rune)
-      scale = fontObj.scale
-      scaleMat = scale(vec2(scale))
-      baseBounds = glyphPath.computeBounds(scaleMat).snapToPixels().finiteBounds()
-      advance = typeface.getAdvance(rune) * logicalScale
-    fontAtlas.entries[glyphStr] = @[]
-    for variant in 0 ..< numVariants:
-      let
-        subpixelOffset =
-          if subpixelSteps > 0:
-            variant.float32 / subpixelSteps.float32
-          else:
-            0.0  # No subpixel support.
-        offsetBounds = rect(
-          baseBounds.x + subpixelOffset,
-          baseBounds.y,
-          baseBounds.w + (if subpixelOffset > 0: 1.0 else: 0.0),
-          baseBounds.h
-        )
-      if offsetBounds.w.ceil.int > 0 and offsetBounds.h.ceil.int > 0:
-        let glyphImage = newImage(offsetBounds.w.ceil.int, offsetBounds.h.ceil.int)
-        glyphImage.fillPath(
-          glyphPath,
-          color(1, 1, 1, 1),
-          translate(vec2(-baseBounds.x + subpixelOffset - subpixelOffset.floor, -baseBounds.y)) * scaleMat
-        )
-        let allocation = builder.allocate(glyphImage.width, glyphImage.height)
-        if not allocation.success:
-          raise newException(
-            SilkyAtlasError,
-            "Failed to allocate space for glyph: " & glyphStr & " variant " & $variant & "\n" &
-            "You need to increase the size of the atlas"
-          )
-        builder.atlasImage.draw(
-          glyphImage,
-          translate(vec2(allocation.x.float32, allocation.y.float32)),
-          OverwriteBlend
-        )
-        fontAtlas.entries[glyphStr].add(LetterEntry(
-          x: allocation.x,
-          y: allocation.y,
-          boundsX: (baseBounds.x + subpixelOffset.floor) / density,
-          boundsY: baseBounds.y / density,
-          boundsWidth: offsetBounds.w.ceil / density,
-          boundsHeight: offsetBounds.h.ceil / density,
-          advance: advance
-        ))
-      else:
-        fontAtlas.entries[glyphStr].add(LetterEntry(
-          x: 0,
-          y: 0,
-          boundsX: baseBounds.x / density,
-          boundsY: baseBounds.y / density,
-          boundsWidth: baseBounds.w / density,
-          boundsHeight: baseBounds.h / density,
-          advance: advance
-        ))
-    # Kerning only needs to be stored once per base glyph (variant 0).
-    for glyphStr2 in chars:
-      let rune2 = glyphStr2.runeAt(0)
-      let kerning = typeface.getKerningAdjustment(rune, rune2)
-      if kerning != 0:
-        fontAtlas.entries[glyphStr][0].kerning[glyphStr2] =
-          kerning * logicalScale
-  fontAtlas.rebuildGlyphLookups()
-  builder.atlas.fonts[name] = fontAtlas
+  let source = FontSource(
+    typeface: typeface,
+    size: size,
+    chars: chars,
+    subpixelSteps: subpixelSteps
+  )
+  builder.packFont(name, source, pixelScale)
 
 proc addFont*(
   builder: AtlasBuilder,
@@ -758,14 +871,19 @@ proc addFont*(
   name: string,
   size: float32,
   chars: seq[string] = AsciiGlyphs,
-  subpixelSteps: int = 0
+  subpixelSteps: int = 0,
+  dynamic: bool = false,
+  monospace: bool = false
 ) =
-  ## Keeps a typeface and its logical metrics for each raster density.
+  ## Dynamic fonts preload chars and add further glyphs on first draw.
+  ## Monospace fonts align all nonzero advances to the space character.
   sources.fonts[name] = FontSource(
     typeface: typeface,
     size: size,
     chars: chars,
-    subpixelSteps: subpixelSteps
+    subpixelSteps: subpixelSteps,
+    dynamic: dynamic,
+    monospace: monospace
   )
 
 proc addFont*(
@@ -773,11 +891,21 @@ proc addFont*(
   path, name: string,
   size: float32,
   chars: seq[string] = AsciiGlyphs,
-  subpixelSteps: int = 0
+  subpixelSteps: int = 0,
+  dynamic: bool = false,
+  monospace: bool = false
 ) =
   ## Reads a typeface once for use across zoom levels.
   try:
-    sources.addFont(readTypeface(path), name, size, chars, subpixelSteps)
+    sources.addFont(
+      readTypeface(path),
+      name,
+      size,
+      chars,
+      subpixelSteps,
+      dynamic,
+      monospace
+    )
   except PixieError as error:
     raise newException(
       SilkyAtlasError,
@@ -886,6 +1014,13 @@ proc copyBase(sources: AtlasSources): AtlasBuilder =
   allocator[] = base.allocator[]
   allocator.margin = sources.margin
   atlas[] = base.atlas[]
+  # Mutable glyph coordinates must stay local to the image they address.
+  for font in atlas.fonts.mvalues:
+    if font.lookup.typeface != nil:
+      let local = FontAtlas()
+      local[] = font[]
+      local.rebuildGlyphLookups()
+      font = local
   copyMem(
     image.data[0].addr,
     base.atlasImage.data[0].addr,
@@ -918,14 +1053,7 @@ proc build*(sources: AtlasSources, pixelScale: float32 = 1): AtlasBuilder =
     if not result.packSprite(name, source, pixelScale):
       raise newException(SilkyAtlasError, "Failed to pack atlas image " & name)
   for name, font in sources.fonts:
-    result.addFont(
-      font.typeface,
-      name,
-      font.size,
-      font.chars,
-      font.subpixelSteps,
-      pixelScale
-    )
+    result.packFont(name, font, pixelScale)
 
 proc needsRebuild*(builder: AtlasBuilder, scale: float32): bool {.inline.} =
   ## Reports when the next frame needs a new raster density.
@@ -986,4 +1114,15 @@ proc cropPixels*(
 
 proc write*(builder: AtlasBuilder, outputPngPath: string) =
   ## Write atlas image and JSON metadata into a single PNG.
-  writePng(outputPngPath, builder.atlas.toJson(), builder.atlasImage)
+  var snapshot = builder.atlas
+  for name, font in builder.atlas.fonts:
+    if font.lookup.typeface != nil and font.lookup.columnWidth == 0:
+      # Packed fonts must retain spacing even without their source typeface.
+      if snapshot == builder.atlas:
+        snapshot = SilkyAtlas()
+        snapshot[] = builder.atlas[]
+      let frozen = FontAtlas()
+      frozen[] = font[]
+      frozen.addKerning(font.lookup.typeface)
+      snapshot.fonts[name] = frozen
+  writePng(outputPngPath, snapshot.toJson(), builder.atlasImage)

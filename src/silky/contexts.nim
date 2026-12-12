@@ -739,12 +739,6 @@ proc drawText*(
       else:
         0
 
-    var entry: ptr LetterEntry
-    if not fontData.lookupLetter(rune, variant, entry):
-      previousRune = rune
-      hasPreviousRune = true
-      continue
-
     if currentPos.x >= maxPos.x:
       if wordWrap:
         alignLine(currentPos.x - pos.x)
@@ -757,6 +751,12 @@ proc drawText*(
             break
           discard text.nextRune(i)
         continue
+
+    var entry: ptr LetterEntry
+    if not sk.builder.lookupLetter(fontData, rune, variant, entry):
+      previousRune = rune
+      hasPreviousRune = true
+      continue
 
     if glyphClip and currentPos.y + entry.boundsY >= maxPos.y:
       break
@@ -1192,6 +1192,10 @@ proc clearScreen*(sk: Silky, color: ColorRGBX) {.measure.} =
 
 proc endUi*(sk: Silky) =
   ## Flushes the queued draws through the active drawer.
+  let update = sk.builder.takeGlyphUpdate()
+  if update.success:
+    sk.image = sk.builder.atlasImage
+    sk.uploadAtlasRegion(update.x, update.y, update.width, update.height)
   for i in 1 ..< sk.drawer.layers.len:
     sk.drawer.layers[NormalLayer].add(sk.drawer.layers[i])
 

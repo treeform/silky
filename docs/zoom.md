@@ -51,6 +51,24 @@ The middle of each edge stretches along its length and the center fills the
 remaining space. Glyphs, natural-size sprites and corners use one texture
 pixel per framebuffer pixel.
 
+## Loading glyphs on demand
+
+Set `dynamic = true` on a font source to preload printable ASCII and
+rasterize other supported characters when they are first drawn.
+
+```nim
+sources.addFont("data/IBMPlexSans-Regular.ttf", "Default", 18, dynamic = true)
+```
+
+Pass a shorter `chars` list to start with fewer glyphs. Include `"?"` for
+missing characters. Use `monospace = true` for code fonts whose fallback
+glyphs should match the width of a space. Combining marks with zero
+advance keep their original width.
+
+Measuring text only caches its metrics. Silky batches new glyph pixels
+into one update before drawing the frame. A zoom starts with the initial
+glyphs again. A saved PNG contains only the glyphs packed at save time.
+
 ## Sharing one texture with fixed artwork
 
 Pack portraits and other fixed-resolution artwork once. Add the controls
