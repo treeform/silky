@@ -368,7 +368,8 @@ proc requestCursorFrame*(
   window: Window,
   state: TextBoxState,
   bounds: Rect,
-  focusEpoch: uint64
+  focusEpoch: uint64,
+  textOffset = vec2(0)
 ) =
   ## Schedules blinking only for a visible caret that still owns focus.
   if sk.renderMode != OnDemandRender or not state.focused or
@@ -380,7 +381,7 @@ proc requestCursorFrame*(
       return
   let
     cursor = state.locationRect(state.cursor)
-    placed = rect(bounds.xy - state.scrollPos + cursor.xy, cursor.wh)
+    placed = rect(bounds.xy + textOffset - state.scrollPos + cursor.xy, cursor.wh)
   if not placed.overlaps(bounds) or not placed.overlaps(sk.clipRect):
     return
   let elapsed = (max(0.0, epochTime() - state.blinkTime) * 1000).int64
@@ -1172,16 +1173,12 @@ proc textBox*(
   passwordChar: Rune = Rune('*'),
   allowedChars: seq[Rune] = default(seq[Rune]),
   submitOnEnter: bool = false,
-  centerVertically: bool = false
+  centerVertically: bool = false,
+  rightAlign: bool = false
 ) {.measure.} =
-  ## Text box widget with editing, selection, and scroll.
-  ## When disabled, text can be selected and copied but not modified.
-  ## Error is a visual-only state that changes the border and text color.
-  ## Password mode masks displayed characters with the given char.
-  ## allowedChars filters which characters can be typed or pasted.
-  ## centerVertically centers a single-line editor using the font's capital
-  ## height, keeping a stable baseline while typing. Caret, selection and mouse
-  ## coordinates share that offset; the field chrome and clip do not move.
+  ## Edits text with selection, scrolling, input filtering, and password masking.
+  ## Disabled fields allow selection and copying. Error styling is visual only.
+  ## Single-line fields can center text vertically or align it to the right.
   var state: TextBoxState
   let effectiveWrap = if singleLine: false else: wrapWords
   if id notin textBoxStates:
@@ -1233,12 +1230,21 @@ proc textBox*(
     inkCenter = if capital.len > 0:
       round(sk.atlas.fonts[sk.textStyle].ascent+capital[0].boundsY)+capital[0].boundsHeight/2
       else: sk.atlas.fonts[sk.textStyle].lineHeight/2
-    textOffset = vec2(0,if centerVertically and singleLine:
-      max(0'f32,floor(boxHeight/2-padding-inkCenter)) else: 0'f32)
+  var textOffset = vec2(0, if centerVertically and singleLine:
+    max(0'f, floor(boxHeight / 2 - padding - inkCenter)) else: 0'f)
+  template alignSingleLine() =
+    ## Aligns short values to the right and keeps overflowing values scrollable.
+    if singleLine and rightAlign:
+      let
+        textEnd = state.locationRect(state.runes.len).x + CursorWidth
+        overflow = textEnd - innerRect.w
+      textOffset.x = max(0'f, -overflow)
+      state.scrollPos.x = clamp(state.scrollPos.x, 0'f, max(0'f, overflow))
   state.boxSize = vec2(innerRect.w, innerRect.h)
   if state.dirty or state.layout.len == 0 or
       state.lastMaxWidth != innerRect.w or state.lastFont != sk.atlas.fonts[sk.textStyle]:
     state.computeLayout(sk.atlas.fonts[sk.textStyle], innerRect.w)
+  alignSingleLine()
   let shift = window.buttonDown[KeyLeftShift] or
     window.buttonDown[KeyRightShift]
   let mouseVec = sk.mousePos
@@ -1320,6 +1326,7 @@ proc textBox*(
     t = state.getText()
   if state.dirty:
     state.computeLayout(sk.atlas.fonts[sk.textStyle], innerRect.w)
+  alignSingleLine()
   let maxScrollY = max(0.0f, state.innerHeight - innerRect.h)
   state.scrollPos.y = clamp(state.scrollPos.y, 0.0f, maxScrollY)
   if state.wordWrap:
@@ -1357,7 +1364,7 @@ proc textBox*(
     wordWrap = state.wordWrap,
     clip = false
   )
-  sk.requestCursorFrame(window, state, innerRect)
+  sk.requestCursorFrame(window, state, innerRect, state.focusEpoch, textOffset)
   if state.focused and state.cursorVisible:
     let cr = state.locationRect(state.cursor)
     sk.drawRect(
@@ -1371,32 +1378,44 @@ proc textBox*(
       window.scrollDelta.y != 0:
     state.scrollBy(
       window.scrollDelta.y * TextBoxScrollSpeed, innerRect.h)
-  if state.focused and enabled and (not password or defined(ios)):
-    let selection = state.selection
-    var
-      visibleStart = state.runes.len
-      visibleEnd = 0
-    for i, bounds in state.layout:
-      if bounds.y + bounds.h > state.scrollPos.y and
-        bounds.y < state.scrollPos.y + innerRect.h and
-        bounds.x + bounds.w >= state.scrollPos.x and
-        bounds.x < state.scrollPos.x + innerRect.w:
-          visibleStart = min(visibleStart, i)
-          visibleEnd = i + 1
-    if visibleEnd == 0:
-      visibleStart = min(state.cursor, state.runes.len)
-      visibleEnd = visibleStart
-    inputs.publishTextInput(TextInputState(
-      id: id,
-      text: t,
-      selectionStart: selection.a,
-      selectionEnd: selection.b,
-      visibleStart: visibleStart,
-      visibleEnd: visibleEnd,
-      bounds: rect(innerRect.xy * sk.uiScale, innerRect.wh * sk.uiScale),
-      multiline: not singleLine,
-      password: password
-    ), textLayer, firstVertex)
+  if state.focused and enabled:
+    let
+      localCaret = state.locationRect(state.cursor)
+      caretBounds = rect(
+        (innerRect.xy + textOffset - state.scrollPos + localCaret.xy) *
+          sk.uiScale,
+        localCaret.wh * sk.uiScale
+      )
+    inputs.publishImeCaret(caretBounds, textLayer, firstVertex)
+    if not password or defined(ios):
+      let selection = state.selection
+      var
+        visibleStart = state.runes.len
+        visibleEnd = 0
+      for i, bounds in state.layout:
+        if bounds.y + bounds.h > state.scrollPos.y and
+          bounds.y < state.scrollPos.y + innerRect.h and
+          bounds.x + bounds.w >= state.scrollPos.x and
+          bounds.x < state.scrollPos.x + innerRect.w:
+            visibleStart = min(visibleStart, i)
+            visibleEnd = i + 1
+      if visibleEnd == 0:
+        visibleStart = min(state.cursor, state.runes.len)
+        visibleEnd = visibleStart
+      var textInput = TextInputState(
+        id: id,
+        text: t,
+        selectionStart: selection.a,
+        selectionEnd: selection.b,
+        visibleStart: visibleStart,
+        visibleEnd: visibleEnd,
+        bounds: rect(innerRect.xy * sk.uiScale, innerRect.wh * sk.uiScale),
+        multiline: not singleLine,
+        password: password
+      )
+      when compiles(textInput.caret):
+        textInput.caret = caretBounds
+      inputs.publishTextInput(textInput, textLayer, firstVertex)
   when defined(ios) or defined(silkyTesting):
     if openMenu:
       let anchor = rect(
@@ -1419,12 +1438,15 @@ template textBox*(
   isPassword = false,
   passChar: Rune = Rune('*'),
   chars: seq[Rune] = default(seq[Rune]),
-  submitOnEnter = false
+  submitOnEnter = false,
+  centerVertically = false,
+  rightAlign = false
 ) =
   ## Text box widget. Set singleLine for a single-line input.
   ## submitOnEnter reports Enter in state.submitted and preserves Shift+Enter.
   sk.textBox(window, id, t, boxWidth, boxHeight, wrapWords, singleLine,
-    isEnabled, isError, isPassword, passChar, chars, submitOnEnter
+    isEnabled, isError, isPassword, passChar, chars, submitOnEnter,
+    centerVertically, rightAlign
   )
 
 template textInput*(

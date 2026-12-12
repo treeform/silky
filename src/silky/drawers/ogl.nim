@@ -489,8 +489,9 @@ proc uploadAtlas*(drawer: Drawer, image: Image) =
   glGenerateMipmap(GL_TEXTURE_2D)
   drawer.atlasSize = ivec2(image.width.int32, image.height.int32)
 
-proc allocateTexture*(drawer: Drawer, width, height: int): uint32 =
-  ## Allocates an independent image texture without growing the font atlas.
+proc allocateTexture*(drawer: Drawer, width, height: int,
+    nearest = false): uint32 =
+  ## Allocates an independent image texture with optional nearest sampling.
   if width <= 0 or height <= 0:
     raise newException(SilkyError, "Image texture dimensions must be positive.")
   var maximum: GLint
@@ -511,8 +512,9 @@ proc allocateTexture*(drawer: Drawer, width, height: int): uint32 =
   glGenTextures(1, id.addr)
   glBindTexture(GL_TEXTURE_2D, id)
   glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0)
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR.GLint)
-  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR.GLint)
+  let filter = if nearest: GL_NEAREST.GLint else: GL_LINEAR.GLint
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter)
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter)
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE.GLint)
   glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE.GLint)
   glTexImage2D(

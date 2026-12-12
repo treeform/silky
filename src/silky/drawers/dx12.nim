@@ -2,8 +2,10 @@ when not defined(windows):
   {.error: "The Silky DirectX 12 backend requires Windows.".}
 
 import
+  std/tables,
   pixie, vmath, windy,
-  pkg/dx12, pkg/dx12/context
+  pkg/dx12, pkg/dx12/context,
+  ../common
 
 when not defined(shadyBinaryShaders):
   import std/os, silky/drawers/shader
@@ -29,6 +31,14 @@ type
     clipPos*: Vec2
     clipSize*: Vec2
     maskUv*: Vec2
+    texture*: uint32
+
+  DrawerTexture = object
+    resource: ID3D12Resource
+    srvHeap: ID3D12DescriptorHeap
+    srvHandle: D3D12_GPU_DESCRIPTOR_HANDLE
+    size: IVec2
+    nearest: bool
 
   Drawer* = ref object
     ## DirectX 12-backed drawer state.
@@ -36,9 +46,11 @@ type
     ctx: D3D12Context
     rootSignature: ID3D12RootSignature
     pipelineState: ID3D12PipelineState
-    texture: ID3D12Resource
-    srvHeap: ID3D12DescriptorHeap
-    srvHandleGpu: D3D12_GPU_DESCRIPTOR_HANDLE
+    atlas: DrawerTexture
+    textures: Table[uint32, DrawerTexture]
+    nextTexture: uint32
+    samplerHeap: ID3D12DescriptorHeap
+    samplerHandles: array[bool, D3D12_GPU_DESCRIPTOR_HANDLE]
     vertexBuffer: ID3D12Resource
     vertexBufferView: D3D12_VERTEX_BUFFER_VIEW
     vertexBufferPtr: pointer
@@ -105,171 +117,173 @@ proc createVertexBuffer(state: Drawer, maxVertexCount: int) =
     StrideInBytes: uint32(sizeof(DrawerVertex))
   )
 
-proc uploadTexture(state: Drawer, image: Image) =
-  ## Uploads the atlas image to a DX12 texture and creates one SRV.
-  const BytesPerPixel = 4
-
-  var texDesc: D3D12_RESOURCE_DESC
-  zeroMem(addr texDesc, sizeof(texDesc))
-  texDesc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D
-  texDesc.Alignment = 0
-  texDesc.Width = uint64(image.width)
-  texDesc.Height = uint32(image.height)
-  texDesc.DepthOrArraySize = 1
-  texDesc.MipLevels = 1
-  texDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM
-  texDesc.SampleDesc = DXGI_SAMPLE_DESC(Count: 1, Quality: 0)
-  texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN
-  texDesc.Flags = D3D12_RESOURCE_FLAG_NONE
-
-  var defaultHeap: D3D12_HEAP_PROPERTIES
-  zeroMem(addr defaultHeap, sizeof(defaultHeap))
-  defaultHeap.typ = D3D12_HEAP_TYPE_DEFAULT
-  defaultHeap.CPUPageProperty = 0
-  defaultHeap.MemoryPoolPreference = 0
-  defaultHeap.CreationNodeMask = 1
-  defaultHeap.VisibleNodeMask = 1
-
-  state.texture = state.ctx.device.createCommittedResource(
-    addr defaultHeap,
-    D3D12_HEAP_FLAG_NONE,
-    addr texDesc,
-    D3D12_RESOURCE_STATE_COPY_DEST,
-    nil
+proc textureDesc(width, height: int): D3D12_RESOURCE_DESC =
+  D3D12_RESOURCE_DESC(
+    Dimension: D3D12_RESOURCE_DIMENSION_TEXTURE2D,
+    Width: uint64(width),
+    Height: uint32(height),
+    DepthOrArraySize: 1,
+    MipLevels: 1,
+    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+    SampleDesc: DXGI_SAMPLE_DESC(Count: 1),
+    Layout: D3D12_TEXTURE_LAYOUT_UNKNOWN,
+    Flags: D3D12_RESOURCE_FLAG_NONE
   )
 
-  var footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT()
-  var numRows: uint32
-  var rowSize: uint64
-  var totalBytes: uint64
-  state.ctx.device.getCopyableFootprints(
-    addr texDesc,
-    0,
-    1,
-    0'u64,
-    addr footprint,
-    addr numRows,
-    addr rowSize,
-    addr totalBytes
-  )
-
-  var uploadDesc: D3D12_RESOURCE_DESC
-  zeroMem(addr uploadDesc, sizeof(uploadDesc))
-  uploadDesc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER
-  uploadDesc.Alignment = 0
-  uploadDesc.Width = totalBytes
-  uploadDesc.Height = 1
-  uploadDesc.DepthOrArraySize = 1
-  uploadDesc.MipLevels = 1
-  uploadDesc.Format = DXGI_FORMAT_UNKNOWN
-  uploadDesc.SampleDesc = DXGI_SAMPLE_DESC(Count: 1, Quality: 0)
-  uploadDesc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR
-  uploadDesc.Flags = D3D12_RESOURCE_FLAG_NONE
-
-  var uploadHeap: D3D12_HEAP_PROPERTIES
-  zeroMem(addr uploadHeap, sizeof(uploadHeap))
-  uploadHeap.typ = D3D12_HEAP_TYPE_UPLOAD
-  uploadHeap.CPUPageProperty = 0
-  uploadHeap.MemoryPoolPreference = 0
-  uploadHeap.CreationNodeMask = 1
-  uploadHeap.VisibleNodeMask = 1
-
-  let uploadBuffer = state.ctx.device.createCommittedResource(
-    addr uploadHeap,
-    D3D12_HEAP_FLAG_NONE,
-    addr uploadDesc,
-    D3D12_RESOURCE_STATE_GENERIC_READ,
-    nil
-  )
-
-  var uploadPtr: pointer
-  uploadBuffer.map(0, nil, addr uploadPtr)
-  let
-    rowPitch = int(footprint.Footprint.RowPitch)
-    srcRowSize = image.width * BytesPerPixel
-  var dst = cast[ptr uint8](cast[uint](uploadPtr) + uint(footprint.Offset))
-  for y in 0 ..< image.height:
-    let srcIdx = image.dataIndex(0, y)
-    let srcPtr = cast[ptr uint8](image.data[srcIdx].addr)
-    copyMem(dst, srcPtr, srcRowSize)
-    if rowPitch > srcRowSize:
-      zeroMem(
-        cast[pointer](cast[uint](dst) + uint(srcRowSize)),
-        rowPitch - srcRowSize
-      )
-    dst = cast[ptr uint8](cast[uint](dst) + uint(rowPitch))
-  uploadBuffer.unmap(0, nil)
-
-  state.ctx.commandAllocator.reset()
-  state.ctx.commandList.reset(state.ctx.commandAllocator, nil)
-
-  var dstLocation = D3D12_TEXTURE_COPY_LOCATION(
-    pResource: state.texture,
-    typ: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
-    data: D3D12_TEXTURE_COPY_LOCATION_UNION(SubresourceIndex: 0)
-  )
-  var srcLocation = D3D12_TEXTURE_COPY_LOCATION(
-    pResource: uploadBuffer,
-    typ: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
-    data: D3D12_TEXTURE_COPY_LOCATION_UNION(
-      PlacedFootprint: footprint
+proc newTexture(drawer: Drawer, width, height: int,
+    nearest = false): DrawerTexture =
+  if width <= 0 or height <= 0:
+    raise newException(SilkyError, "Image texture dimensions must be positive.")
+  if width > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION.int or
+      height > D3D12_REQ_TEXTURE2D_U_OR_V_DIMENSION.int:
+    raise newException(SilkyError, "Image texture exceeds the GPU size limit.")
+  var
+    desc = textureDesc(width, height)
+    heap = D3D12_HEAP_PROPERTIES(
+      typ: D3D12_HEAP_TYPE_DEFAULT, CreationNodeMask: 1, VisibleNodeMask: 1
     )
+  result.resource = drawer.ctx.device.createCommittedResource(
+    addr heap, D3D12_HEAP_FLAG_NONE, addr desc,
+    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nil
   )
-  state.ctx.commandList.copyTextureRegion(
-    addr dstLocation,
-    0,
-    0,
-    0,
-    addr srcLocation,
-    nil
+  var heapDesc = D3D12_DESCRIPTOR_HEAP_DESC(
+    typ: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
+    NumDescriptors: 1,
+    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
   )
+  try:
+    result.srvHeap = drawer.ctx.device.createDescriptorHeap(addr heapDesc)
+  except:
+    result.resource.release()
+    raise
+  let handle = result.srvHeap.getCPUDescriptorHandleForHeapStart()
+  drawer.ctx.device.createShaderResourceView(result.resource, nil, handle)
+  result.srvHandle = result.srvHeap.getGPUDescriptorHandleForHeapStart()
+  result.size = ivec2(width.int32, height.int32)
+  result.nearest = nearest
 
+proc uploadRows(drawer: Drawer, target: DrawerTexture, image: Image,
+    firstRow, rowCount: int) =
+  ## Uses a staging buffer sized to the modified rows and submits without a present.
+  var
+    desc = textureDesc(image.width, rowCount)
+    footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT
+    totalBytes: uint64
+  drawer.ctx.device.getCopyableFootprints(addr desc, 0, 1, 0,
+    addr footprint, nil, nil, addr totalBytes)
+  var
+    bufferDesc = D3D12_RESOURCE_DESC(
+      Dimension: D3D12_RESOURCE_DIMENSION_BUFFER,
+      Width: totalBytes, Height: 1, DepthOrArraySize: 1, MipLevels: 1,
+      Format: DXGI_FORMAT_UNKNOWN,
+      SampleDesc: DXGI_SAMPLE_DESC(Count: 1),
+      Layout: D3D12_TEXTURE_LAYOUT_ROW_MAJOR,
+      Flags: D3D12_RESOURCE_FLAG_NONE
+    )
+    heap = D3D12_HEAP_PROPERTIES(
+      typ: D3D12_HEAP_TYPE_UPLOAD, CreationNodeMask: 1, VisibleNodeMask: 1
+    )
+  let staging = drawer.ctx.device.createCommittedResource(
+    addr heap, D3D12_HEAP_FLAG_NONE, addr bufferDesc,
+    D3D12_RESOURCE_STATE_GENERIC_READ, nil
+  )
+  defer: staging.release()
+  var mapped: pointer
+  staging.map(0, nil, addr mapped)
+  for row in 0 ..< rowCount:
+    let
+      offset = footprint.Offset + row.uint64 * footprint.Footprint.RowPitch.uint64
+      dest = cast[pointer](cast[uint](mapped) + offset.uint)
+    copyMem(dest, unsafeAddr image.data[(firstRow + row) * image.width],
+      image.width * sizeof(ColorRGBX))
+  staging.unmap(0, nil)
+
+  drawer.ctx.commandAllocator.reset()
+  drawer.ctx.commandList.reset(drawer.ctx.commandAllocator, nil)
   var barrier = D3D12_RESOURCE_BARRIER(
     typ: D3D12_RESOURCE_BARRIER_TYPE_TRANSITION,
     Flags: D3D12_RESOURCE_BARRIER_FLAG_NONE,
     data: D3D12_RESOURCE_BARRIER_union(Transition: D3D12_RESOURCE_TRANSITION_BARRIER(
-      pResource: state.texture,
+      pResource: target.resource,
       Subresource: D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES,
-      StateBefore: D3D12_RESOURCE_STATE_COPY_DEST,
-      StateAfter: D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE
+      StateBefore: D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+      StateAfter: D3D12_RESOURCE_STATE_COPY_DEST
     ))
   )
-  state.ctx.commandList.resourceBarrier(1, addr barrier)
-  state.ctx.commandList.close()
-  state.ctx.executeFrame(
-    if state.window != nil: state.window.vsync else: true
-  )
-  state.ctx.waitForGpu()
-  uploadBuffer.release()
-
-  var srvHeapDesc = D3D12_DESCRIPTOR_HEAP_DESC(
-    typ: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
-    NumDescriptors: 1'u32,
-    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
-    NodeMask: 0
-  )
-  state.srvHeap = state.ctx.device.createDescriptorHeap(addr srvHeapDesc)
-  let srvCpuHandle = state.srvHeap.getCPUDescriptorHandleForHeapStart()
-  state.srvHandleGpu = state.srvHeap.getGPUDescriptorHandleForHeapStart()
-
-  var srvDesc = D3D12_SHADER_RESOURCE_VIEW_DESC(
-    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-    ViewDimension: D3D12_SRV_DIMENSION_TEXTURE2D,
-    Shader4ComponentMapping: D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING,
-    data: D3D12_SHADER_RESOURCE_VIEW_DESC_UNION(
-      Texture2D: D3D12_TEX2D_SRV(
-        MostDetailedMip: 0,
-        MipLevels: 1,
-        PlaneSlice: 0,
-        ResourceMinLODClamp: 0.0
-      )
+  drawer.ctx.commandList.resourceBarrier(1, addr barrier)
+  var
+    dest = D3D12_TEXTURE_COPY_LOCATION(
+      pResource: target.resource,
+      typ: D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX,
+      data: D3D12_TEXTURE_COPY_LOCATION_UNION(SubresourceIndex: 0)
     )
+    src = D3D12_TEXTURE_COPY_LOCATION(
+      pResource: staging,
+      typ: D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT,
+      data: D3D12_TEXTURE_COPY_LOCATION_UNION(PlacedFootprint: footprint)
+    )
+  drawer.ctx.commandList.copyTextureRegion(addr dest, 0, firstRow.uint32, 0,
+    addr src, nil)
+  swap(barrier.data.Transition.StateBefore, barrier.data.Transition.StateAfter)
+  drawer.ctx.commandList.resourceBarrier(1, addr barrier)
+  drawer.ctx.commandList.close()
+  var commands = cast[ID3D12CommandList](drawer.ctx.commandList)
+  drawer.ctx.commandQueue.executeCommandLists(1, addr commands)
+  drawer.ctx.waitForGpu()
+
+proc allocateTexture*(drawer: Drawer, width, height: int, nearest = false): uint32 =
+  if drawer.nextTexture == high(uint32):
+    raise newException(SilkyError, "Image texture handles are exhausted.")
+  let texture = drawer.newTexture(width, height, nearest)
+  inc drawer.nextTexture
+  result = drawer.nextTexture
+  drawer.textures[result] = texture
+
+proc uploadTextureRows*(drawer: Drawer, texture: uint32, image: Image,
+    firstRow, rowCount: int) =
+  if texture notin drawer.textures or image.isNil:
+    raise newException(SilkyError, "Cannot upload an unknown image texture.")
+  let target = drawer.textures[texture]
+  if target.size != ivec2(image.width.int32, image.height.int32) or
+      firstRow < 0 or rowCount < 0 or firstRow > image.height or
+      rowCount > image.height - firstRow:
+    raise newException(SilkyError, "Image texture upload bounds are invalid.")
+  if rowCount > 0:
+    drawer.uploadRows(target, image, firstRow, rowCount)
+
+proc deleteTexture*(drawer: Drawer, texture: uint32) =
+  if texture in drawer.textures:
+    let target = drawer.textures[texture]
+    target.srvHeap.release()
+    target.resource.release()
+    drawer.textures.del(texture)
+
+proc createSamplers(drawer: Drawer) =
+  var heapDesc = D3D12_DESCRIPTOR_HEAP_DESC(
+    typ: D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER,
+    NumDescriptors: 2,
+    Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE
   )
-  state.ctx.device.createShaderResourceView(
-    state.texture,
-    addr srvDesc,
-    srvCpuHandle
-  )
+  drawer.samplerHeap = drawer.ctx.device.createDescriptorHeap(addr heapDesc)
+  let
+    cpu = drawer.samplerHeap.getCPUDescriptorHandleForHeapStart()
+    gpu = drawer.samplerHeap.getGPUDescriptorHandleForHeapStart()
+    stride = drawer.ctx.device.getDescriptorHandleIncrementSize(heapDesc.typ)
+  for nearest in [false, true]:
+    var desc = D3D12_SAMPLER_DESC(
+      Filter: if nearest: D3D12_FILTER_MIN_MAG_MIP_POINT
+        else: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+      AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+      AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+      AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
+      MaxAnisotropy: 1,
+      ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS
+    )
+    let offset = if nearest: stride else: 0'u32
+    drawer.ctx.device.createSampler(addr desc,
+      D3D12_CPU_DESCRIPTOR_HANDLE(ptrValue: cpu.ptrValue + offset.csize_t))
+    drawer.samplerHandles[nearest] =
+      D3D12_GPU_DESCRIPTOR_HANDLE(ptrValue: gpu.ptrValue + offset.uint64)
 
 proc initRenderer(state: Drawer, image: Image, size: IVec2) =
   ## Creates the DX12 pipeline, upload buffers, and atlas texture.
@@ -318,6 +332,13 @@ proc initRenderer(state: Drawer, image: Image, size: IVec2) =
       D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND
   )
 
+  var samplerRange = D3D12_DESCRIPTOR_RANGE(
+    RangeType: D3D12_DESCRIPTOR_RANGE_TYPE_SAMPLER,
+    NumDescriptors: 1,
+    BaseShaderRegister: 0,
+    OffsetInDescriptorsFromTableStart: D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND
+  )
+
   var rootParams = [
     D3D12_ROOT_PARAMETER(
       ParameterType: D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS,
@@ -339,30 +360,22 @@ proc initRenderer(state: Drawer, image: Image, size: IVec2) =
         )
       ),
       ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL
+    ),
+    D3D12_ROOT_PARAMETER(
+      ParameterType: D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE,
+      data: D3D12_ROOT_PARAMETER_UNION(
+        DescriptorTable: D3D12_ROOT_DESCRIPTOR_TABLE(
+          NumDescriptorRanges: 1,
+          pDescriptorRanges: addr samplerRange
+        )
+      ),
+      ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL
     )
   ]
-
-  var sampler = D3D12_STATIC_SAMPLER_DESC(
-    Filter: D3D12_FILTER_MIN_MAG_MIP_LINEAR,
-    AddressU: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    AddressV: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    AddressW: D3D12_TEXTURE_ADDRESS_MODE_CLAMP,
-    MipLODBias: 0.0,
-    MaxAnisotropy: 0,
-    ComparisonFunc: D3D12_COMPARISON_FUNC_ALWAYS,
-    BorderColor: D3D12_STATIC_BORDER_COLOR_OPAQUE_BLACK,
-    MinLOD: 0.0,
-    MaxLOD: 1000.0,
-    ShaderRegister: 0,
-    RegisterSpace: 0,
-    ShaderVisibility: D3D12_SHADER_VISIBILITY_PIXEL
-  )
 
   var rootDesc = D3D12_ROOT_SIGNATURE_DESC(
     NumParameters: uint32(rootParams.len),
     pParameters: addr rootParams[0],
-    NumStaticSamplers: 1,
-    pStaticSamplers: addr sampler,
     Flags: D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT
   )
   let rootBlob = serializeRootSignature(addr rootDesc)
@@ -507,7 +520,9 @@ proc initRenderer(state: Drawer, image: Image, size: IVec2) =
 
   state.viewportSize = safeSize
   state.createVertexBuffer(InitialVertexCapacity)
-  state.uploadTexture(image)
+  state.createSamplers()
+  state.atlas = state.newTexture(image.width, image.height)
+  state.uploadRows(state.atlas, image, 0, image.height)
 
 proc newDrawer*(window: Window, image: Image): Drawer =
   ## Creates a new DX12 drawer and eagerly initializes its resources.
@@ -548,7 +563,7 @@ proc ensureVertexCapacity(state: Drawer, vertexCount: int) =
     newCapacity *= 2
   state.createVertexBuffer(newCapacity)
 
-proc recordDraw(state: Drawer, vertexCount: int, atlasSize: Vec2) =
+proc recordDraw(state: Drawer, vertexCount: int) =
   ## Records the DX12 draw pass for the current frame.
   state.ctx.commandAllocator.reset()
   state.ctx.commandList.reset(state.ctx.commandAllocator, state.pipelineState)
@@ -581,24 +596,6 @@ proc recordDraw(state: Drawer, vertexCount: int, atlasSize: Vec2) =
     nil
   )
 
-  var heaps = [state.srvHeap]
-  state.ctx.commandList.setDescriptorHeaps(1, addr heaps[0])
-  var shaderUniforms = [
-    state.viewportSize.x.float32,
-    state.viewportSize.y.float32,
-    atlasSize.x,
-    atlasSize.y
-  ]
-  state.ctx.commandList.setGraphicsRoot32BitConstants(
-    0,
-    uint32(shaderUniforms.len),
-    unsafeAddr shaderUniforms[0],
-    0
-  )
-  state.ctx.commandList.setGraphicsRootDescriptorTable(
-    1,
-    state.srvHandleGpu
-  )
   state.ctx.commandList.iaSetPrimitiveTopology(
     D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST
   )
@@ -607,8 +604,27 @@ proc recordDraw(state: Drawer, vertexCount: int, atlasSize: Vec2) =
     1,
     unsafeAddr state.vertexBufferView
   )
-  if vertexCount > 0:
-    state.ctx.commandList.drawInstanced(uint32(vertexCount), 1, 0, 0)
+  let vertices = cast[ptr UncheckedArray[DrawerVertex]](state.vertexBufferPtr)
+  var first = 0
+  while first < vertexCount:
+    let id = vertices[first].texture
+    var last = first + 1
+    while last < vertexCount and vertices[last].texture == id:
+      inc last
+    let target = if id == 0: state.atlas else: state.textures.getOrDefault(id)
+    if target.resource != nil:
+      var
+        heaps = [target.srvHeap, state.samplerHeap]
+        uniforms = [state.viewportSize.x.float32, state.viewportSize.y.float32,
+          target.size.x.float32, target.size.y.float32]
+      state.ctx.commandList.setDescriptorHeaps(uint32(heaps.len), addr heaps[0])
+      state.ctx.commandList.setGraphicsRoot32BitConstants(
+        0, uint32(uniforms.len), addr uniforms[0], 0)
+      state.ctx.commandList.setGraphicsRootDescriptorTable(1, target.srvHandle)
+      state.ctx.commandList.setGraphicsRootDescriptorTable(
+        2, state.samplerHandles[target.nearest])
+      state.ctx.commandList.drawInstanced(uint32(last - first), 1, uint32(first), 0)
+    first = last
 
   barrier.data.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET
   barrier.data.Transition.StateAfter = D3D12_RESOURCE_STATE_PRESENT
@@ -623,25 +639,12 @@ proc endFrame*(
   quadCount: int
 ) =
   ## Flushes the queued draws through DirectX 12.
+  discard image
   discard size
-  let
-    atlasSize = vec2(image.width.float32, image.height.float32)
-    vertexCount = quadCount
-  drawer.ensureVertexCapacity(vertexCount)
-
-  var vertices = newSeqOfCap[DrawerVertex](vertexCount)
-  let quadsArr = cast[ptr UncheckedArray[DrawerVertex]](quads)
-  for i in 0 ..< quadCount:
-    vertices.add(quadsArr[i])
-
-  if vertexCount > 0:
-    copyMem(
-      drawer.vertexBufferPtr,
-      unsafeAddr vertices[0],
-      vertexCount * sizeof(DrawerVertex)
-    )
-
-  drawer.recordDraw(vertexCount, atlasSize)
+  drawer.ensureVertexCapacity(quadCount)
+  if quadCount > 0:
+    copyMem(drawer.vertexBufferPtr, quads, quadCount * sizeof(DrawerVertex))
+  drawer.recordDraw(quadCount)
   drawer.ctx.executeFrame(
     if drawer.window != nil: drawer.window.vsync else: true
   )

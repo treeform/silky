@@ -2,7 +2,9 @@ when not defined(windows):
   {.error: "The Silky Vulkan backend currently requires Windows.".}
 
 import
-  pixie, vmath, windy
+  std/tables,
+  pixie, vmath, windy,
+  ../common
 import pkg/vk14 except Window
 
 when not defined(shadyBinaryShaders):
@@ -30,6 +32,16 @@ type
     clipPos*: Vec2
     clipSize*: Vec2
     maskUv*: Vec2
+    texture*: uint32
+
+  DrawerTexture = object
+    image: VkImage
+    memory: VkDeviceMemory
+    view: VkImageView
+    descriptorPool: VkDescriptorPool
+    descriptorSet: VkDescriptorSet
+    size: IVec2
+    ready: bool
 
   VkRenderer = object
     descriptorSetLayout: VkDescriptorSetLayout
@@ -39,12 +51,10 @@ type
     imageViews: seq[VkImageView]
     framebuffers: seq[VkFramebuffer]
     commandBuffers: seq[VkCommandBuffer]
-    textureImage: VkImage
-    textureImageMemory: VkDeviceMemory
-    textureImageView: VkImageView
-    textureSampler: VkSampler
-    descriptorPool: VkDescriptorPool
-    descriptorSet: VkDescriptorSet
+    atlas: DrawerTexture
+    textures: Table[uint32, DrawerTexture]
+    nextTexture: uint32
+    samplers: array[bool, VkSampler]
     vertexBuffer: VkBuffer
     vertexBufferMemory: VkDeviceMemory
     vertexBufferPtr: pointer
@@ -160,10 +170,8 @@ proc endSingleTimeCommands(
     ctx.device, ctx.commandPool, 1, unsafeAddr commandBuffer)
 
 proc transitionImageLayout(
-  ctx: VulkanContext, image: VkImage,
-  oldLayout, newLayout: VkImageLayout
+  commands: VkCommandBuffer, image: VkImage, oldLayout, newLayout: VkImageLayout
 ) =
-  let commandBuffer = beginSingleTimeCommands(ctx)
   var barrier = VkImageMemoryBarrier(
     sType: VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
     oldLayout: oldLayout,
@@ -177,206 +185,214 @@ proc transitionImageLayout(
       baseArrayLayer: 0, layerCount: 1
     )
   )
-
-  var sourceStage, destinationStage: VkPipelineStageFlags
-  if oldLayout == VK_IMAGE_LAYOUT_UNDEFINED and
-     newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
-    barrier.srcAccessMask = VkAccessFlags(0)
+  var sourceStage, destinationStage: VkPipelineStageFlagBits
+  if newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL:
     barrier.dstAccessMask = VkAccessFlags(VK_ACCESS_TRANSFER_WRITE_BIT)
-    sourceStage = VkPipelineStageFlags(VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT)
-    destinationStage = VkPipelineStageFlags(VK_PIPELINE_STAGE_TRANSFER_BIT)
-  elif oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL and
-       newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL:
+    destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT
+    if oldLayout == VK_IMAGE_LAYOUT_UNDEFINED:
+      sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT
+    else:
+      barrier.srcAccessMask = VkAccessFlags(VK_ACCESS_SHADER_READ_BIT)
+      sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+  else:
     barrier.srcAccessMask = VkAccessFlags(VK_ACCESS_TRANSFER_WRITE_BIT)
     barrier.dstAccessMask = VkAccessFlags(VK_ACCESS_SHADER_READ_BIT)
-    sourceStage = VkPipelineStageFlags(VK_PIPELINE_STAGE_TRANSFER_BIT)
-    destinationStage = VkPipelineStageFlags(
-      VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT)
-  else:
-    raise newException(Exception, "Unsupported layout transition")
+    sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT
+    destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT
+  vkCmdPipelineBarrier(commands, VkPipelineStageFlags(sourceStage),
+    VkPipelineStageFlags(destinationStage), VkDependencyFlags(0),
+    0, nil, 0, nil, 1, barrier.addr)
 
-  vkCmdPipelineBarrier(commandBuffer, sourceStage, destinationStage,
-    VkDependencyFlags(0), 0, nil, 0, nil, 1, barrier.addr)
-  endSingleTimeCommands(ctx, commandBuffer)
+proc destroyTexture(ctx: VulkanContext, texture: DrawerTexture) =
+  if texture.descriptorPool.int64 != 0:
+    vkDestroyDescriptorPool(ctx.device, texture.descriptorPool, nil)
+  if texture.view.int64 != 0:
+    vkDestroyImageView(ctx.device, texture.view, nil)
+  if texture.image.int64 != 0:
+    vkDestroyImage(ctx.device, texture.image, nil)
+  if texture.memory.int64 != 0:
+    vkFreeMemory(ctx.device, texture.memory, nil)
 
-proc uploadTexture(ctx: VulkanContext, renderer: var VkRenderer, image: Image) =
-  let
-    texWidth = image.width
-    texHeight = image.height
-    imageSize = VkDeviceSize(texWidth * texHeight * 4)
+proc newTexture(ctx: VulkanContext, layout: VkDescriptorSetLayout,
+    sampler: VkSampler, width, height: int): DrawerTexture =
+  if width <= 0 or height <= 0:
+    raise newException(SilkyError, "Image texture dimensions must be positive.")
+  var properties: VkPhysicalDeviceProperties
+  vkGetPhysicalDeviceProperties(ctx.physicalDevice, properties.addr)
+  let maximum = properties.limits.maxImageDimension2D.int
+  if width > maximum or height > maximum:
+    raise newException(SilkyError, "Image texture exceeds the GPU size limit.")
 
-  var stagingBuffer: VkBuffer
-  var stagingBufferMemory: VkDeviceMemory
-  createBuffer(ctx, imageSize,
-    VK_BUFFER_USAGE_TRANSFER_SRC_BIT.uint32,
-    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.uint32 or
-      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.uint32,
-    stagingBuffer, stagingBufferMemory)
-
-  var mapped: pointer
-  checkVk(vkMapMemory(ctx.device, stagingBufferMemory,
-    VkDeviceSize(0), imageSize, VkMemoryMapFlags(0), mapped.addr),
-    "Mapping staging buffer")
-  for y in 0 ..< texHeight:
-    let srcIdx = image.dataIndex(0, y)
-    let srcPtr = cast[ptr uint8](image.data[srcIdx].addr)
-    let dst = cast[pointer](cast[uint](mapped) + uint(y * texWidth * 4))
-    copyMem(dst, srcPtr, texWidth * 4)
-  vkUnmapMemory(ctx.device, stagingBufferMemory)
-
+  var complete = false
+  defer:
+    if not complete:
+      destroyTexture(ctx, result)
   var imageInfo = VkImageCreateInfo(
     sType: VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
     imageType: VK_IMAGE_TYPE_2D,
     format: VK_FORMAT_R8G8B8A8_UNORM,
-    extent: VkExtent3D(
-      width: uint32(texWidth), height: uint32(texHeight), depth: 1),
+    extent: VkExtent3D(width: width.uint32, height: height.uint32, depth: 1),
     mipLevels: 1, arrayLayers: 1,
     samples: VK_SAMPLE_COUNT_1_BIT,
     tiling: VK_IMAGE_TILING_OPTIMAL,
-    usage: VkImageUsageFlags(
-      VK_IMAGE_USAGE_TRANSFER_DST_BIT.uint32 or
+    usage: VkImageUsageFlags(VK_IMAGE_USAGE_TRANSFER_DST_BIT.uint32 or
       VK_IMAGE_USAGE_SAMPLED_BIT.uint32),
     sharingMode: VK_SHARING_MODE_EXCLUSIVE,
     initialLayout: VK_IMAGE_LAYOUT_UNDEFINED
   )
-  checkVk(vkCreateImage(
-    ctx.device, imageInfo.addr, nil, renderer.textureImage.addr),
+  checkVk(vkCreateImage(ctx.device, imageInfo.addr, nil, result.image.addr),
     "Creating texture image")
 
-  var memRequirements: VkMemoryRequirements
-  vkGetImageMemoryRequirements(
-    ctx.device, renderer.textureImage, memRequirements.addr)
+  var requirements: VkMemoryRequirements
+  vkGetImageMemoryRequirements(ctx.device, result.image, requirements.addr)
   var allocInfo = VkMemoryAllocateInfo(
     sType: VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
-    allocationSize: memRequirements.size,
-    memoryTypeIndex: findMemoryType(ctx,
-      memRequirements.memoryTypeBits,
+    allocationSize: requirements.size,
+    memoryTypeIndex: findMemoryType(ctx, requirements.memoryTypeBits,
       VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT.uint32)
   )
-  checkVk(vkAllocateMemory(
-    ctx.device, allocInfo.addr, nil, renderer.textureImageMemory.addr),
+  checkVk(vkAllocateMemory(ctx.device, allocInfo.addr, nil, result.memory.addr),
     "Allocating texture memory")
-  checkVk(vkBindImageMemory(ctx.device, renderer.textureImage,
-    renderer.textureImageMemory, VkDeviceSize(0)),
+  checkVk(vkBindImageMemory(ctx.device, result.image, result.memory, VkDeviceSize(0)),
     "Binding texture memory")
 
-  transitionImageLayout(ctx, renderer.textureImage,
-    VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
-
-  let commandBuffer = beginSingleTimeCommands(ctx)
-  var region = VkBufferImageCopy(
-    bufferOffset: VkDeviceSize(0),
-    imageSubresource: VkImageSubresourceLayers(
-      aspectMask: VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
-      mipLevel: 0, baseArrayLayer: 0, layerCount: 1
-    ),
-    imageExtent: VkExtent3D(
-      width: uint32(texWidth), height: uint32(texHeight), depth: 1)
-  )
-  vkCmdCopyBufferToImage(commandBuffer, stagingBuffer,
-    renderer.textureImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-    1, region.addr)
-  endSingleTimeCommands(ctx, commandBuffer)
-
-  transitionImageLayout(ctx, renderer.textureImage,
-    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
-
-  vkDestroyBuffer(ctx.device, stagingBuffer, nil)
-  vkFreeMemory(ctx.device, stagingBufferMemory, nil)
-
-  var imageViewInfo = VkImageViewCreateInfo(
+  var viewInfo = VkImageViewCreateInfo(
     sType: VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
-    image: renderer.textureImage,
+    image: result.image,
     viewType: VK_IMAGE_VIEW_TYPE_2D,
     format: VK_FORMAT_R8G8B8A8_UNORM,
-    components: VkComponentMapping(
-      r: VK_COMPONENT_SWIZZLE_IDENTITY,
-      g: VK_COMPONENT_SWIZZLE_IDENTITY,
-      b: VK_COMPONENT_SWIZZLE_IDENTITY,
-      a: VK_COMPONENT_SWIZZLE_IDENTITY),
     subresourceRange: VkImageSubresourceRange(
       aspectMask: VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT),
       baseMipLevel: 0, levelCount: 1,
       baseArrayLayer: 0, layerCount: 1)
   )
-  checkVk(vkCreateImageView(
-    ctx.device, imageViewInfo.addr, nil, renderer.textureImageView.addr),
+  checkVk(vkCreateImageView(ctx.device, viewInfo.addr, nil, result.view.addr),
     "Creating texture image view")
 
-  var samplerInfo = VkSamplerCreateInfo(
-    sType: VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
-    magFilter: VK_FILTER_LINEAR,
-    minFilter: VK_FILTER_LINEAR,
-    mipmapMode: VK_SAMPLER_MIPMAP_MODE_LINEAR,
-    addressModeU: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-    addressModeV: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-    addressModeW: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
-    anisotropyEnable: VkBool32(VK_FALSE),
-    maxAnisotropy: 1,
-    compareEnable: VkBool32(VK_FALSE),
-    compareOp: VK_COMPARE_OP_ALWAYS,
-    minLod: 0, maxLod: 0,
-    borderColor: VK_BORDER_COLOR_INT_OPAQUE_BLACK,
-    unnormalizedCoordinates: VkBool32(VK_FALSE)
+  var poolSize = VkDescriptorPoolSize(
+    `type`: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, descriptorCount: 1)
+  var poolInfo = VkDescriptorPoolCreateInfo(
+    sType: VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
+    maxSets: 1, poolSizeCount: 1, pPoolSizes: poolSize.addr
   )
-  checkVk(vkCreateSampler(
-    ctx.device, samplerInfo.addr, nil, renderer.textureSampler.addr),
-    "Creating texture sampler")
+  checkVk(vkCreateDescriptorPool(ctx.device, poolInfo.addr, nil,
+    result.descriptorPool.addr), "Creating texture descriptor pool")
+  var setInfo = VkDescriptorSetAllocateInfo(
+    sType: VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
+    descriptorPool: result.descriptorPool,
+    descriptorSetCount: 1, pSetLayouts: unsafeAddr layout
+  )
+  checkVk(vkAllocateDescriptorSets(ctx.device, setInfo.addr, result.descriptorSet.addr),
+    "Allocating texture descriptor set")
 
-proc createDescriptorResources(
-  ctx: VulkanContext, renderer: var VkRenderer
-) =
+  var info = VkDescriptorImageInfo(
+    sampler: sampler, imageView: result.view,
+    imageLayout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+  var write = VkWriteDescriptorSet(
+    sType: VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
+    dstSet: result.descriptorSet,
+    dstBinding: 0, descriptorCount: 1,
+    descriptorType: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
+    pImageInfo: info.addr
+  )
+  vkUpdateDescriptorSets(ctx.device, 1, write.addr, 0, nil)
+  result.size = ivec2(width.int32, height.int32)
+  complete = true
+
+proc uploadRows(ctx: VulkanContext, target: var DrawerTexture, image: Image,
+    firstRow, rowCount: int) =
+  ## Stages just the requested rows and keeps previously uploaded rows in place.
+  let bytes = rowCount * image.width * sizeof(ColorRGBX)
+  var
+    buffer: VkBuffer
+    memory: VkDeviceMemory
+  defer:
+    if buffer.int64 != 0: vkDestroyBuffer(ctx.device, buffer, nil)
+    if memory.int64 != 0: vkFreeMemory(ctx.device, memory, nil)
+  createBuffer(ctx, VkDeviceSize(bytes), VK_BUFFER_USAGE_TRANSFER_SRC_BIT.uint32,
+    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT.uint32 or
+      VK_MEMORY_PROPERTY_HOST_COHERENT_BIT.uint32, buffer, memory)
+  var mapped: pointer
+  checkVk(vkMapMemory(ctx.device, memory, VkDeviceSize(0), VkDeviceSize(bytes),
+    VkMemoryMapFlags(0), mapped.addr), "Mapping staging buffer")
+  copyMem(mapped, unsafeAddr image.data[firstRow * image.width], bytes)
+  vkUnmapMemory(ctx.device, memory)
+
+  let
+    commands = beginSingleTimeCommands(ctx)
+    oldLayout = if target.ready: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
+      else: VK_IMAGE_LAYOUT_UNDEFINED
+  transitionImageLayout(commands, target.image, oldLayout,
+    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
+  var region = VkBufferImageCopy(
+    imageOffset: VkOffset3D(y: firstRow.int32),
+    imageSubresource: VkImageSubresourceLayers(
+      aspectMask: VkImageAspectFlags(VK_IMAGE_ASPECT_COLOR_BIT), layerCount: 1
+    ),
+    imageExtent: VkExtent3D(width: image.width.uint32, height: rowCount.uint32, depth: 1)
+  )
+  vkCmdCopyBufferToImage(commands, buffer, target.image,
+    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, region.addr)
+  transitionImageLayout(commands, target.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+  endSingleTimeCommands(ctx, commands)
+  target.ready = true
+
+proc allocateTexture*(drawer: Drawer, width, height: int, nearest = false): uint32 =
+  if drawer.renderer.nextTexture == high(uint32):
+    raise newException(SilkyError, "Image texture handles are exhausted.")
+  let target = newTexture(drawer.ctx, drawer.renderer.descriptorSetLayout,
+    drawer.renderer.samplers[nearest], width, height)
+  inc drawer.renderer.nextTexture
+  result = drawer.renderer.nextTexture
+  drawer.renderer.textures[result] = target
+
+proc uploadTextureRows*(drawer: Drawer, texture: uint32, image: Image,
+    firstRow, rowCount: int) =
+  if texture notin drawer.renderer.textures or image.isNil:
+    raise newException(SilkyError, "Cannot upload an unknown image texture.")
+  if drawer.renderer.textures[texture].size != ivec2(image.width.int32, image.height.int32) or
+      firstRow < 0 or rowCount < 0 or firstRow > image.height or
+      rowCount > image.height - firstRow:
+    raise newException(SilkyError, "Image texture upload bounds are invalid.")
+  if rowCount > 0:
+    uploadRows(drawer.ctx, drawer.renderer.textures[texture], image, firstRow, rowCount)
+
+proc deleteTexture*(drawer: Drawer, texture: uint32) =
+  if texture in drawer.renderer.textures:
+    checkVk(vkQueueWaitIdle(drawer.ctx.graphicsQueue), "Waiting to release texture")
+    destroyTexture(drawer.ctx, drawer.renderer.textures[texture])
+    drawer.renderer.textures.del(texture)
+
+proc createDescriptorResources(ctx: VulkanContext, renderer: var VkRenderer) =
   var layoutBinding = VkDescriptorSetLayoutBinding(
     binding: 0,
     descriptorType: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
     descriptorCount: 1,
-    stageFlags: VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT),
+    stageFlags: VkShaderStageFlags(VK_SHADER_STAGE_FRAGMENT_BIT)
   )
   var layoutInfo = VkDescriptorSetLayoutCreateInfo(
     sType: VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
     bindingCount: 1, pBindings: layoutBinding.addr
   )
-  checkVk(vkCreateDescriptorSetLayout(
-    ctx.device, layoutInfo.addr, nil,
-    renderer.descriptorSetLayout.addr),
-    "Creating descriptor set layout")
-
-  var poolSize = VkDescriptorPoolSize(
-    `type`: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-    descriptorCount: 1)
-  var poolInfo = VkDescriptorPoolCreateInfo(
-    sType: VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-    maxSets: 1, poolSizeCount: 1, pPoolSizes: poolSize.addr
-  )
-  checkVk(vkCreateDescriptorPool(
-    ctx.device, poolInfo.addr, nil, renderer.descriptorPool.addr),
-    "Creating descriptor pool")
-
-  var setLayout = renderer.descriptorSetLayout
-  var setAllocInfo = VkDescriptorSetAllocateInfo(
-    sType: VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
-    descriptorPool: renderer.descriptorPool,
-    descriptorSetCount: 1, pSetLayouts: setLayout.addr
-  )
-  checkVk(vkAllocateDescriptorSets(
-    ctx.device, setAllocInfo.addr, renderer.descriptorSet.addr),
-    "Allocating descriptor set")
-
-  var imgInfo = VkDescriptorImageInfo(
-    sampler: renderer.textureSampler,
-    imageView: renderer.textureImageView,
-    imageLayout: VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL
-  )
-  var descriptorWrite = VkWriteDescriptorSet(
-    sType: VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
-    dstSet: renderer.descriptorSet,
-    dstBinding: 0, dstArrayElement: 0,
-    descriptorCount: 1,
-    descriptorType: VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
-    pImageInfo: imgInfo.addr,
-  )
-  vkUpdateDescriptorSets(ctx.device, 1, descriptorWrite.addr, 0, nil)
+  checkVk(vkCreateDescriptorSetLayout(ctx.device, layoutInfo.addr, nil,
+    renderer.descriptorSetLayout.addr), "Creating descriptor set layout")
+  for nearest in [false, true]:
+    let filter = if nearest: VK_FILTER_NEAREST else: VK_FILTER_LINEAR
+    var info = VkSamplerCreateInfo(
+      sType: VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO,
+      magFilter: filter,
+      minFilter: filter,
+      mipmapMode: VK_SAMPLER_MIPMAP_MODE_NEAREST,
+      addressModeU: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      addressModeV: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      addressModeW: VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE,
+      maxAnisotropy: 1,
+      compareOp: VK_COMPARE_OP_ALWAYS,
+      borderColor: VK_BORDER_COLOR_INT_OPAQUE_BLACK
+    )
+    checkVk(vkCreateSampler(ctx.device, info.addr, nil, renderer.samplers[nearest].addr),
+      "Creating texture sampler")
 
 proc createSwapChainImageViews(
   ctx: VulkanContext, renderer: var VkRenderer
@@ -683,8 +699,10 @@ proc recreateSwapChainResources(
   allocateCommandBuffers(state.ctx, state.renderer)
 
 proc initRenderer(state: Drawer, image: Image, size: IVec2) =
-  uploadTexture(state.ctx, state.renderer, image)
   createDescriptorResources(state.ctx, state.renderer)
+  state.renderer.atlas = newTexture(state.ctx, state.renderer.descriptorSetLayout,
+    state.renderer.samplers[false], image.width, image.height)
+  uploadRows(state.ctx, state.renderer.atlas, image, 0, image.height)
   createSwapChainImageViews(state.ctx, state.renderer)
   createRenderPass(state.ctx, state.renderer)
   createGraphicsPipeline(state.ctx, state.renderer)
@@ -736,33 +754,24 @@ proc endFrame*(
   quadCount: int
 ) =
   discard size
+  discard image
   let safeSize = drawer.viewportSize
 
   if drawer.pendingResize:
     drawer.pendingResize = false
     drawer.recreateSwapChainResources(safeSize.x.int, safeSize.y.int)
 
-  let
-    atlasSize = vec2(image.width.float32, image.height.float32)
-    vertexCount = quadCount
-  drawer.ensureVertexCapacity(vertexCount)
-
-  var vertices = newSeqOfCap[DrawerVertex](vertexCount)
-  let quadsArr = cast[ptr UncheckedArray[DrawerVertex]](quads)
-  for i in 0 ..< quadCount:
-    vertices.add(quadsArr[i])
-
-  if vertexCount > 0:
-    copyMem(drawer.renderer.vertexBufferPtr,
-      unsafeAddr vertices[0],
-      vertexCount * sizeof(DrawerVertex))
-
+  drawer.ensureVertexCapacity(quadCount)
   let frame = drawer.ctx.currentFrame
   let fence = drawer.ctx.inFlightFences[frame]
   discard vkWaitForFences(
-    drawer.ctx.device, 1, unsafeAddr fence,
-    VkBool32(VK_TRUE), uint64.high)
-  discard vkResetFences(drawer.ctx.device, 1, unsafeAddr fence)
+    drawer.ctx.device, 1, unsafeAddr fence, VkBool32(VK_TRUE), uint64.high)
+  if quadCount > 0:
+    # The mapped vertex buffer is shared across the swap-chain frames.
+    let previousFence = drawer.ctx.inFlightFences[(frame + FRAME_COUNT - 1) mod FRAME_COUNT]
+    discard vkWaitForFences(drawer.ctx.device, 1, unsafeAddr previousFence,
+      VkBool32(VK_TRUE), uint64.high)
+    copyMem(drawer.renderer.vertexBufferPtr, quads, quadCount * sizeof(DrawerVertex))
 
   var imageIndex: uint32
   let acquireResult = vkAcquireNextImageKHR(
@@ -794,32 +803,34 @@ proc endFrame*(
 
   var vertexBuffers = [drawer.renderer.vertexBuffer]
   var offsets = [VkDeviceSize(0)]
-  var descriptorSet = drawer.renderer.descriptorSet
-  var shaderUniforms = [
-    safeSize.x.float32,
-    safeSize.y.float32,
-    atlasSize.x,
-    atlasSize.y
-  ]
-
   vkCmdBeginRenderPass(
     commandBuffer, renderPassInfo.addr, VK_SUBPASS_CONTENTS_INLINE)
   vkCmdBindPipeline(
     commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
     drawer.renderer.pipeline)
-  vkCmdBindDescriptorSets(
-    commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
-    drawer.renderer.pipelineLayout,
-    0, 1, descriptorSet.addr, 0, nil)
-  vkCmdPushConstants(
-    commandBuffer, drawer.renderer.pipelineLayout,
-    VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT),
-    0, uint32(ShaderUniformFloatCount * sizeof(float32)),
-    shaderUniforms.addr)
   vkCmdBindVertexBuffers(
     commandBuffer, 0, 1, vertexBuffers[0].addr, offsets[0].addr)
-  if vertexCount > 0:
-    vkCmdDraw(commandBuffer, uint32(vertexCount), 1, 0, 0)
+  let vertices = cast[ptr UncheckedArray[DrawerVertex]](quads)
+  var first = 0
+  while first < quadCount:
+    let id = vertices[first].texture
+    var last = first + 1
+    while last < quadCount and vertices[last].texture == id:
+      inc last
+    let target = if id == 0: drawer.renderer.atlas
+      else: drawer.renderer.textures.getOrDefault(id)
+    if target.ready:
+      var
+        descriptorSet = target.descriptorSet
+        uniforms = [safeSize.x.float32, safeSize.y.float32,
+          target.size.x.float32, target.size.y.float32]
+      vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_GRAPHICS,
+        drawer.renderer.pipelineLayout, 0, 1, descriptorSet.addr, 0, nil)
+      vkCmdPushConstants(commandBuffer, drawer.renderer.pipelineLayout,
+        VkShaderStageFlags(VK_SHADER_STAGE_VERTEX_BIT),
+        0, uint32(ShaderUniformFloatCount * sizeof(float32)), uniforms.addr)
+      vkCmdDraw(commandBuffer, uint32(last - first), 1, uint32(first), 0)
+    first = last
   vkCmdEndRenderPass(commandBuffer)
   checkVk(vkEndCommandBuffer(commandBuffer), "Ending command buffer")
 
@@ -838,6 +849,7 @@ proc endFrame*(
       pCommandBuffers: unsafeAddr commandBuffer,
       signalSemaphoreCount: 1,
       pSignalSemaphores: signalSemaphores[0].addr)
+  discard vkResetFences(drawer.ctx.device, 1, unsafeAddr fence)
   checkVk(vkQueueSubmit(
     drawer.ctx.graphicsQueue, 1, submitInfo.addr, fence),
     "Submitting draw command buffer")

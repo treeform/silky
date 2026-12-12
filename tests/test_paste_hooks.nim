@@ -60,6 +60,39 @@ block:
   inputs.stopInput(window)
 
 block:
+  echo "Testing shortcut paste gives the app first choice before native paste"
+  let
+    window = newWindow()
+    inputs = newTextInputs(window)
+  var
+    image = true
+    nativePastes = 0
+  inputs.onPaste = proc(id: string): bool =
+    ## Consumes images and leaves plain text for the platform.
+    doAssert id == "composer"
+    image
+  window.onPasteTextInput = proc(): bool =
+    ## Accepts the native paste for delivery as a later edit.
+    inc nativePastes
+    true
+  setClipboardString("text fallback")
+  for expected in 0 .. 1:
+    inputs.beginInputFrame(window)
+    inputs.submitInput(window, "composer", true, true)
+    window.paste()
+    doAssert nativePastes == expected
+    doAssert inputs.commits().len == 0
+    image = false
+  window.onPasteTextInput = proc(): bool =
+    ## Rejects the native action without granting direct clipboard access.
+    false
+  inputs.beginInputFrame(window)
+  inputs.submitInput(window, "composer", true, true)
+  window.paste()
+  doAssert inputs.commits().len == 0
+  window.onPasteTextInput = nil
+
+block:
   echo "Testing readonly and unfocused fields do not intercept paste"
   let
     window = newWindow()

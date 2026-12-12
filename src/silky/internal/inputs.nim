@@ -41,6 +41,8 @@ type
     consumedKeys: set[Button]
     releaseCallback: proc(button: Button)
     pendingText: TextInputState
+    caretPending: bool
+    caretRect: Rect
     placementSerial, placementLayer, placementVertex: int
     when defined(ios) or defined(silkyTesting):
       menuPending, menuVisible: bool
@@ -98,9 +100,13 @@ proc stopInput*(inputs: TextInputs, window: Window) =
   inputs.id.setLen(0)
   inputs.events.setLen(0)
   inputs.pendingText = TextInputState()
+  inputs.caretPending = false
+  inputs.caretRect = rect(0, 0, 0, 0)
   if window.runeInputEnabled:
     window.runeInputEnabled = false
   window.setTextInputState(TextInputState())
+  when compiles(window.imePos):
+    window.imePos = ivec2(0, 0)
 
 proc modifiers(inputs: TextInputs, window: Window): InputEvent =
   ## Captures modifier state at the time of a callback.
@@ -120,6 +126,22 @@ proc addEvent(inputs: TextInputs, event: InputEvent) =
   inputs.events.add(event)
   if inputs.onEvent != nil:
     inputs.onEvent()
+
+proc pasteText(inputs: TextInputs, window: Window, key = InputEvent()) =
+  ## Uses the native paste command when the platform supplies one.
+  when (defined(ios) or defined(silkyTesting)) and
+    compiles(window.pasteTextInput()):
+      discard window.pasteTextInput()
+  else:
+    let
+      epoch = inputs.epoch
+      text = getClipboardString()
+    if text.len > 0 and inputs.active and inputs.editable and
+      inputs.epoch == epoch:
+        var event = key
+        event.kind = TextCommit
+        event.text = text
+        inputs.addEvent(event)
 
 proc installPress(inputs: TextInputs, window: Window) =
   ## Installs this handler only when the window's callback changes.
@@ -141,10 +163,7 @@ proc installPress(inputs: TextInputs, window: Window) =
             return
           if not inputs.active or not inputs.editable or inputs.epoch != epoch:
             return
-          event.kind = TextCommit
-          event.text = getClipboardString()
-          if event.text.len > 0:
-            inputs.addEvent(event)
+          inputs.pasteText(window, event)
           return
       inputs.addEvent(event)
       return
@@ -271,6 +290,8 @@ proc beginInputFrame*(inputs: TextInputs, window: Window) =
   inputs.submitted = false
   inputs.consumed = false
   inputs.pendingText = TextInputState()
+  inputs.caretPending = false
+  inputs.caretRect = rect(0, 0, 0, 0)
   inputs.placementSerial = 0
   when defined(ios) or defined(silkyTesting):
     inputs.menuPending = false
@@ -280,6 +301,16 @@ proc textPlacementMark*(inputs: TextInputs): int =
   if inputs != nil:
     result = inputs.placementSerial
 
+proc publishImeCaret*(
+  inputs: TextInputs, caret: Rect, layer, firstVertex: int
+) =
+  ## Records the caret in framebuffer pixels from the window top-left.
+  inputs.caretPending = true
+  inputs.caretRect = caret
+  inputs.placementLayer = layer
+  inputs.placementVertex = firstVertex
+  inc inputs.placementSerial
+
 proc publishTextInput*(
   inputs: TextInputs, state: TextInputState, layer, firstVertex: int
 ) =
@@ -288,6 +319,16 @@ proc publishTextInput*(
   inputs.placementLayer = layer
   inputs.placementVertex = firstVertex
   inc inputs.placementSerial
+
+proc moveCaret(inputs: TextInputs, offset: Vec2) =
+  ## Shifts a published caret with its editor bounds.
+  if inputs == nil or not inputs.caretPending:
+    return
+  inputs.caretRect.x += offset.x
+  inputs.caretRect.y += offset.y
+  when compiles(inputs.pendingText.caret):
+    inputs.pendingText.caret.x += offset.x
+    inputs.pendingText.caret.y += offset.y
 
 proc publishTextMenu*(
   inputs: TextInputs, id: string, bounds: Rect,
@@ -311,6 +352,7 @@ proc translateTextInput*(inputs: TextInputs, first: int, offset: Vec2) =
   if inputs != nil and inputs.placementSerial > first:
     inputs.pendingText.bounds.x += offset.x
     inputs.pendingText.bounds.y += offset.y
+    inputs.moveCaret(offset)
   when defined(ios) or defined(silkyTesting):
     if inputs != nil and inputs.menuPending and inputs.menuSerial > first:
       inputs.menuBounds.x += offset.x
@@ -324,6 +366,7 @@ proc translateTextInputVertices*(
     inputs.placementLayer == layer and inputs.placementVertex >= first:
       inputs.pendingText.bounds.x += offset.x
       inputs.pendingText.bounds.y += offset.y
+      inputs.moveCaret(offset)
   when defined(ios) or defined(silkyTesting):
     if inputs != nil and inputs.menuPending and inputs.menuLayer == layer and
       inputs.menuVertex >= first:
@@ -415,9 +458,7 @@ when defined(ios) or defined(silkyTesting):
           if not inputs.active or inputs.id != id or
             not inputs.editable or inputs.epoch != epoch:
               return
-          let text = getClipboardString()
-          if text.len > 0:
-            inputs.addEvent(InputEvent(kind: TextCommit, text: text))
+          inputs.pasteText(window)
         else:
           let button =
             case action
@@ -430,14 +471,39 @@ when defined(ios) or defined(silkyTesting):
           ))
     )
 
+proc placeIme(inputs: TextInputs, window: Window) =
+  ## Anchors the native candidate window to the caret baseline.
+  when compiles(window.imePos):
+    if inputs.caretPending and inputs.submitted and
+      inputs.editable and inputs.active:
+        let scale =
+          when compiles(window.contentScale):
+            let value = window.contentScale
+            if value > 0: value else: 1.0'f
+          else:
+            1.0'f
+        let unit =
+          when defined(windows): 1.0'f
+          else: scale
+        window.imePos = ivec2(
+          round(inputs.caretRect.x / unit).int32,
+          round((inputs.caretRect.y + inputs.caretRect.h) / unit).int32
+        )
+    else:
+      window.imePos = ivec2(0, 0)
+
 proc endInputFrame*(inputs: TextInputs, window: Window) =
   ## Ends capture when the active field was not submitted this frame.
+  if not inputs.active:
+    # The application can use the window's text input between Silky fields.
+    return
   if not inputs.submitted:
     inputs.stopInput(window)
   elif inputs.editable and inputs.pendingText.id == inputs.id:
     window.setTextInputState(inputs.pendingText)
   else:
     window.setTextInputState(TextInputState())
+  inputs.placeIme(window)
 
   when defined(ios) or defined(silkyTesting):
     if inputs.menuPending and inputs.active and inputs.submitted and
