@@ -26,10 +26,15 @@ proc reset*(allocator: SkylineAllocator) =
   allocator.skyline = @[SkylineNode(x: 0, y: 0, width: allocator.atlasSize)]
 
 proc grow*(allocator: SkylineAllocator, newSize: int) =
-  ## Grow the skyline allocator.
+  ## Keeps existing allocations and exposes a new empty strip on the right.
+  if newSize <= allocator.atlasSize:
+    return
+  let previous = allocator.atlasSize
   allocator.atlasSize = newSize
-  if allocator.skyline.len > 0:
-    allocator.skyline[^1].width = allocator.atlasSize - allocator.skyline[^1].x
+  if allocator.skyline[^1].y == 0:
+    allocator.skyline[^1].width += newSize - previous
+  else:
+    allocator.skyline.add SkylineNode(x: previous, width: newSize - previous)
 
 proc findSkylinePosition(allocator: SkylineAllocator, width, height: int): (bool, int, int) =
   ## Find the best position for a rectangle in the skyline packing, returns (found, x, y).

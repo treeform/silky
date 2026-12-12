@@ -271,6 +271,8 @@ type
     ## Main Silky context for testing mode without GPU.
     inFrame: bool = false
     uiScale*: float32 = 1.0
+    autoScaleAtlas*: bool = true
+      ## Rebuilds the main atlas when the UI scale changes.
     ## Multiplies 9-patch borders for a denser atlas.
     sliceScale*: int = 1
     layoutStack*: seq[LayoutScope]
@@ -345,8 +347,9 @@ proc `onFrameRequested=`*(sk: Silky, wake: proc()) =
 
 proc needsFrame*(sk: Silky, window: Window): bool =
   ## Checks UI input and scheduled deadlines before drawing an app frame.
-  if sk.frames.mode == ContinuousRender or sk.builder.needsRebuild(sk.uiScale):
-    return true
+  if sk.frames.mode == ContinuousRender or
+    (sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale)):
+      return true
   # Preserve geometry changes until beginUi records the rendered frame.
   var previous = sk.frameInput
   if previous.inputChanged(window, sk.inputs.hasPendingEvents()):
@@ -702,11 +705,17 @@ proc newSilky*(window: Window, sources: AtlasSources, scale = 1.0'f): Silky =
   result.builder = builder
   result.uiScale = scale
 
+proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
+  ## Replaces the atlas between frames as in the native renderer.
+  if sk.inFrame or builder == nil:
+    raise newException(SilkyAtlasError, "Expected a new atlas between frames")
+  sk.builder = builder
+  sk.atlas = builder.atlas
+
 proc beginUi*(sk: Silky, window: auto, size: IVec2) =
   ## Begins a new UI frame.
-  if sk.builder.needsRebuild(sk.uiScale):
-    sk.builder = sk.builder.rebuild(sk.uiScale)
-    sk.atlas = sk.builder.atlas
+  if sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale):
+    sk.setAtlas(sk.builder.rebuild(sk.uiScale))
   sk.cursor = Cursor(kind: ArrowCursor)
   if sk.frames.mode == OnDemandRender:
     sk.frameHadInput = sk.frameInput.inputChanged(

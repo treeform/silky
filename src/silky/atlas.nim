@@ -86,6 +86,8 @@ type
     size, margin: int
     sprites: OrderedTable[string, SpriteSource]
     fonts: OrderedTable[string, FontSource]
+    base: AtlasBuilder
+      ## Reuse the fixed artwork and its packing layout at every zoom.
     packed: SilkyAtlas
     pixels: Image
       ## Older atlas files may only contain the original raster pixels.
@@ -130,6 +132,14 @@ proc newAtlasSources*(size, margin: int): AtlasSources =
   if margin < 0 or size < 16 or margin > (size - 16) div 2:
     raise newException(SilkyAtlasError, "Atlas cannot fit the white tile")
   AtlasSources(size: size, margin: margin)
+
+proc newAtlasSources*(base: AtlasBuilder, margin: int): AtlasSources =
+  ## Starts each build with the same fixed artwork, glyphs and aliases.
+  ## Finish packing the base before sharing it with these sources.
+  if base == nil:
+    raise newException(SilkyAtlasError, "Expected a packed base atlas")
+  result = newAtlasSources(base.size, margin)
+  result.base = base
 
 proc rasterScale*(fontAtlas: FontAtlas): float32 {.inline.} =
   ## Returns physical glyph density while accepting legacy atlas metadata.
@@ -398,6 +408,9 @@ proc newAtlasBuilderFromAtlas*(
           h = round(letter.boundsHeight * fontAtlas.rasterScale).int
         if w > 0 and h > 0:
           result.markOccupiedEntry(letter.x, letter.y, w, h)
+  result.mixedDensity = mixed
+  if not mixed and density > 0:
+    result.pixelScale = density
 
 proc growAtlas*(builder: AtlasBuilder, newSize: int) =
   ## Enlarge the atlas image and free the new border for packing.
@@ -405,22 +418,34 @@ proc growAtlas*(builder: AtlasBuilder, newSize: int) =
     return
   let
     oldImage = builder.atlasImage
-    oldSize = builder.size
-  let newImage = newImage(newSize, newSize)
-  newImage.draw(oldImage, translate(vec2(0, 0)), OverwriteBlend)
-  builder.atlasImage = newImage
+    image = newImage(newSize, newSize)
+  for y in 0 ..< builder.size:
+    copyMem(
+      image.data[y * newSize].addr,
+      oldImage.data[y * builder.size].addr,
+      builder.size * sizeof(ColorRGBX)
+    )
+  builder.atlasImage = image
   builder.size = newSize
   builder.atlas.size = newSize
-  builder.allocator = newSkylineAllocator(newSize, builder.margin)
-  builder.allocator.markRegion(0, 0, oldSize, oldSize)
+  builder.allocator.grow(newSize)
 
 proc allocate(builder: AtlasBuilder, width, height: int): AllocationResult =
   ## Grows live atlases without moving any previously packed entries.
   result = builder.allocator.allocate(width, height)
   if not result.success and builder.sources != nil:
-    var size = builder.size * 2
-    while size - builder.size < max(width, height) + builder.margin * 2:
-      size *= 2
+    # Leave a strip wide enough for the next entry without doubling large art.
+    let
+      padding = builder.margin * 2
+      growth =
+        if builder.sources.base == nil:
+          builder.size
+        else:
+          builder.size div 4
+      size = max(
+        builder.size + max(growth, min(width, height) + padding),
+        max(width, height) + padding
+      )
     builder.growAtlas(size)
     result = builder.allocator.allocate(width, height)
 
@@ -477,9 +502,9 @@ proc addImage*(
     size: size / pixelScale.float32
   )
 
-proc addSvg*(sources: AtlasSources, name, data: string) =
-  ## Keeps SVG markup with an integer viewBox in logical units.
-  sources.sprites[name] = SpriteSource(svg: data)
+proc addSvg*(sources: AtlasSources, name, data: string, size = vec2(0)) =
+  ## Uses the vector's own dimensions unless a logical size is supplied.
+  sources.sprites[name] = SpriteSource(svg: data, size: size)
 
 proc packSprite(
   builder: AtlasBuilder,
@@ -490,21 +515,19 @@ proc packSprite(
   ## Rasterizes vectors directly or resamples a bitmap from its original.
   try:
     var
-      size: Vec2
-      vector: Svg
+      size = source.size
       image = source.image
-    if image == nil:
+      vector: Svg
+    if image == nil and size == vec2(0):
       vector = parseSvg(source.svg)
       size = vec2(vector.width.float32, vector.height.float32)
-    else:
-      size = source.size
     if size.x <= 0 or size.y <= 0:
       raise newException(SilkyAtlasError, "Invalid dimensions for " & name)
     let
       width = max(1, round(size.x * pixelScale).int)
       height = max(1, round(size.y * pixelScale).int)
-    if vector != nil:
-      if width != vector.width or height != vector.height:
+    if image == nil:
+      if vector == nil or width != vector.width or height != vector.height:
         vector = parseSvg(source.svg, width, height)
       image = newImage(vector)
     elif width != image.width or height != image.height:
@@ -810,11 +833,10 @@ proc repack(builder: AtlasBuilder, sources: AtlasSources) =
     for name, entry in sources.packed.entries:
       if name == WhiteTileKey or name in sources.sprites:
         continue
-      var sprite: SpriteSource
+      var sprite = SpriteSource(size: entry.logicalSize)
       if name in sources.packed.vectors:
         sprite.svg = sources.packed.vectors[name]
       else:
-        sprite.size = entry.logicalSize
         sprite.image = sources.pixels.subImage(
           entry.x,
           entry.y,
@@ -832,14 +854,40 @@ proc repack(builder: AtlasBuilder, sources: AtlasSources) =
       error
     )
 
+proc copyBase(sources: AtlasSources): AtlasBuilder =
+  ## Preserves fixed texture coordinates while packing into the free space.
+  let
+    base = sources.base
+    allocator = SkylineAllocator()
+    atlas = SilkyAtlas()
+    image = newImage(base.size, base.size)
+  allocator[] = base.allocator[]
+  allocator.margin = sources.margin
+  atlas[] = base.atlas[]
+  copyMem(
+    image.data[0].addr,
+    base.atlasImage.data[0].addr,
+    image.data.len * sizeof(ColorRGBX)
+  )
+  AtlasBuilder(
+    size: base.size,
+    margin: sources.margin,
+    allocator: allocator,
+    atlasImage: image,
+    atlas: atlas
+  )
+
 proc build*(sources: AtlasSources, pixelScale: float32 = 1): AtlasBuilder =
   ## Builds a fresh atlas from the original assets at one framebuffer density.
   checkScale(pixelScale)
-  let side = max(
-    16 + sources.margin * 2,
-    round(sources.size.float32 * pixelScale).int
-  )
-  result = newAtlasBuilder(side, sources.margin)
+  if sources.base != nil:
+    result = sources.copyBase()
+  else:
+    let side = max(
+      16 + sources.margin * 2,
+      round(sources.size.float32 * pixelScale).int
+    )
+    result = newAtlasBuilder(side, sources.margin)
   result.sources = sources
   result.pixelScale = pixelScale
   if sources.packed != nil:

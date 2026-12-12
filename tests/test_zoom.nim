@@ -146,6 +146,70 @@ block:
   doAssert builder.atlas.entries["runtime"].width == 11
 
 block:
+  echo "Testing fixed artwork alongside zoomable controls and text"
+  let
+    base = newAtlasBuilder(96, 2)
+    icon = newImage(19, 13)
+  icon.fill(rgbx(43, 121, 203, 255))
+  doAssert base.addImage("icon", icon)
+  base.atlas.entries["alias"] = base.atlas.entries["icon"]
+  base.addFont(FontPath, "WorldName", 16, @["A"])
+  let
+    pixels = base.atlasImage.data
+    sprite = base.atlas.entries["icon"]
+    letter = base.atlas.fonts["WorldName"].entries["A"][0]
+    sources = newAtlasSources(base, 2)
+  sources.addSvg(Patch, Artwork)
+  sources.addSvg("large", Artwork, vec2(54, 60))
+  sources.addFont(FontPath, "Default", 18, @["A"])
+  var builder = sources.build()
+  let initialSize = builder.size
+  for scale in [1.0'f, 1.25'f, 4.0'f, 0.5'f, 1.0'f]:
+    if scale != builder.atlas.fonts["Default"].pixelScale:
+      doAssert builder.needsRebuild(scale)
+      builder = builder.rebuild(scale)
+    doAssert not builder.needsRebuild(scale)
+    if scale == 4:
+      doAssert builder.size > initialSize
+    let atlas = builder.atlas
+    doAssert atlas.entries["icon"] == sprite
+    doAssert atlas.entries["alias"] == sprite
+    doAssert atlas.fonts["WorldName"].pixelScale == 1
+    doAssert atlas.fonts["WorldName"].entries["A"][0] == letter
+    doAssert atlas.fonts["Default"].pixelScale == scale
+    doAssert atlas.entries["large"].logicalSize == vec2(54, 60)
+    doAssert atlas.entries["large"].width == round(54 * scale).int
+    doAssert atlas.entries["large"].height == round(60 * scale).int
+    builder.checkPatch(scale)
+
+    var occupied = newSeq[bool](atlas.size * atlas.size)
+    proc checkRegion(area: Entry, fixed: bool) =
+      ## Checks unique atlas coverage and the original fixed pixels.
+      for y in area.y ..< area.y + area.height:
+        for x in area.x ..< area.x + area.width:
+          let index = y * atlas.size + x
+          doAssert not occupied[index]
+          occupied[index] = true
+          if fixed:
+            doAssert builder.atlasImage[x, y] == pixels[y * base.size + x]
+
+    checkRegion(sprite, true)
+    checkRegion(atlas.entries[WhiteTileKey], true)
+    checkRegion(atlas.entries[Patch], false)
+    checkRegion(atlas.entries["large"], false)
+    for name, font in atlas.fonts:
+      let glyph = font.entries["A"][0]
+      checkRegion(Entry(
+        x: glyph.x,
+        y: glyph.y,
+        width: round(glyph.boundsWidth * font.pixelScale).int,
+        height: round(glyph.boundsHeight * font.pixelScale).int
+      ), name == "WorldName")
+  doAssert builder.size == initialSize
+  doAssert base.atlas.size == 96 and base.atlasImage.data == pixels
+  doAssert Patch notin base.atlas.entries and "Default" notin base.atlas.fonts
+
+block:
   echo "Testing thin nine-patch centers at small scales"
   let sources = newAtlasSources(128, 1)
   sources.addSvg("bar", """<svg viewBox="0 0 33 13">
@@ -195,6 +259,7 @@ block:
     loaded = readAtlas(Dir & "packed.png")
     original = loaded.atlas.fonts["Default"]
   var builder = newAtlasBuilderFromAtlas(loaded.atlas, loaded.image)
+  doAssert builder.needsRebuild(1.0'f)
   for scale in [2.0'f, 0.75'f, 1.25'f]:
     doAssert builder.needsRebuild(scale)
     builder = builder.rebuild(scale)

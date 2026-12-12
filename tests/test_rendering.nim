@@ -205,6 +205,25 @@ proc testHover() =
     doAssert not frame()
   doAssert not harness.sk.needsFrame(harness.window)
 
+proc testAtlasScale() =
+  ## Checks that fixed atlases stay idle until automatic zoom resumes.
+  let
+    window = newWindow(600, 400)
+    sk = newSilky(window, newAtlasSources(128, 2))
+    original = sk.atlas
+  var harness = TestHarness(window: window, sk: sk)
+  sk.renderMode = OnDemandRender
+  harness.settle()
+  sk.autoScaleAtlas = false
+  sk.uiScale = 2
+  doAssert not sk.needsFrame(window)
+  harness.emptyFrame()
+  doAssert sk.atlas == original
+  sk.autoScaleAtlas = true
+  doAssert sk.needsFrame(window)
+  harness.settle()
+  doAssert sk.atlas.size == 256
+
 proc testGeometryInput() =
   ## Preserves geometry input through repeated scheduling queries until draw.
   echo "Testing geometry input survives frame scheduling queries"
@@ -354,6 +373,7 @@ testDeadlines()
 testModes()
 testInputs()
 testHover()
+testAtlasScale()
 testGeometryInput()
 testHoverGeometry()
 testProgrammaticFocus()

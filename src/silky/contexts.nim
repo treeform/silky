@@ -73,6 +73,8 @@ type
     ## Main Silky context shared across rendering backends.
     inFrame: bool = false
     uiScale*: float32 = 1.0
+    autoScaleAtlas*: bool = true
+      ## Rebuilds the main atlas when the UI scale changes.
     ## Multiplies 9-patch borders for a denser atlas.
     sliceScale*: int = 1
     layoutStack*: seq[LayoutScope]
@@ -144,8 +146,9 @@ proc `onFrameRequested=`*(sk: Silky, wake: proc()) =
 
 proc needsFrame*(sk: Silky, window: Window): bool =
   ## Checks UI input and scheduled deadlines before drawing an app frame.
-  if sk.frames.mode == ContinuousRender or sk.builder.needsRebuild(sk.uiScale):
-    return true
+  if sk.frames.mode == ContinuousRender or
+    (sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale)):
+      return true
   # Preserve geometry changes until beginUiShared records the rendered frame.
   var previous = sk.frameInput
   if previous.inputChanged(window, sk.inputs.hasPendingEvents()):
@@ -1105,15 +1108,20 @@ proc clear*(sk: Silky) =
   for layer in 0 ..< sk.vertexClips.len:
     sk.vertexClips[layer].setLen(0)
 
+proc setAtlas*(sk: Silky, builder: AtlasBuilder) =
+  ## Replaces the pixels and matching layout together between frames.
+  if sk.inFrame or builder == nil:
+    raise newException(SilkyAtlasError, "Expected a new atlas between frames")
+  when not defined(useCpu):
+    sk.drawer.uploadAtlas(builder.atlasImage)
+  sk.builder = builder
+  sk.image = builder.atlasImage
+  sk.atlas = builder.atlas
+
 proc beginUi*(sk: Silky, window: Window, size: IVec2) =
   ## Begins a new UI frame.
-  if sk.builder.needsRebuild(sk.uiScale):
-    let builder = sk.builder.rebuild(sk.uiScale)
-    when not defined(useCpu):
-      sk.drawer.uploadAtlas(builder.atlasImage)
-    sk.builder = builder
-    sk.image = builder.atlasImage
-    sk.atlas = builder.atlas
+  if sk.autoScaleAtlas and sk.builder.needsRebuild(sk.uiScale):
+    sk.setAtlas(sk.builder.rebuild(sk.uiScale))
   sk.drawer.beginFrame(window, size)
   sk.beginUiShared(window, size)
 
