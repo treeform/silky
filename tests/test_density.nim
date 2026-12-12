@@ -356,19 +356,21 @@ block:
         doAssert destination == vec2(4)
         doAssert source == vec2((4 * density).float32)
     if density == 2:
-      for displayScale in [1.0'f, 1.5'f, 2.0'f]:
+      for displayScale in [1.0'f, 1.25'f, 1.5'f, 2.0'f]:
         sk.uiScale = displayScale
         sk.drawer.layers[NormalLayer].setLen(0)
         sk.drawImage("patch", vec2(12.2, 20.3))
         let origin = sk.drawer.layers[NormalLayer][0].pos * displayScale
         doAssert close(origin.x, round(origin.x))
         doAssert close(origin.y, round(origin.y))
-        sk.drawer.layers[NormalLayer].setLen(0)
-        sk.draw9Patch("patch", 4, vec2(12.2, 20.3), vec2(100.3, 60.2))
-        for vertex in sk.drawer.layers[NormalLayer]:
-          let pixel = vertex.pos * displayScale
-          doAssert close(pixel.x, round(pixel.x))
-          doAssert close(pixel.y, round(pixel.y))
+        for border in [4, 5]:
+          sk.drawer.layers[NormalLayer].setLen(0)
+          sk.draw9Patch("patch", border, vec2(12.2, 20.3), vec2(100.3, 60.2))
+          doAssert sk.drawer.layers[NormalLayer].len == 54
+          for vertex in sk.drawer.layers[NormalLayer]:
+            let pixel = vertex.pos * displayScale
+            doAssert close(pixel.x, round(pixel.x))
+            doAssert close(pixel.y, round(pixel.y))
     sk.popClipRect()
     sk.popLayout()
 

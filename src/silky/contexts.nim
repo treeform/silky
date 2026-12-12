@@ -1014,13 +1014,23 @@ proc draw9Patch*(
     let split = round(limit.float32 * a.float32 / (a + b).float32).int
     (split, limit - split)
 
+  proc displayBorders(first, last: int, length: float32): (float32, float32) =
+    ## Snaps fixed-density patches to the display without overlapping corners.
+    let
+      start = first.float32 / density
+      finish = last.float32 / density
+    if density == displayScale:
+      return (start, finish)
+    let
+      snapped = alignPixels(vec2(start, finish), displayScale)
+      near = min(snapped.x, length)
+    (near, min(snapped.y, length - near))
+
   let
     (leftS, rightS) = borders(left, right, uv.width, alignedSize.x)
     (topS, bottomS) = borders(top, bottom, uv.height, alignedSize.y)
-    l = leftS.float32 / density
-    r = rightS.float32 / density
-    u = topS.float32 / density
-    d = bottomS.float32 / density
+    (l, r) = displayBorders(leftS, rightS, alignedSize.x)
+    (u, d) = displayBorders(topS, bottomS, alignedSize.y)
     srcXOffsets = [0.int, leftS, uv.width - rightS]
     srcWidths = [leftS, uv.width - leftS - rightS, rightS]
     srcYOffsets = [0.int, topS, uv.height - bottomS]
