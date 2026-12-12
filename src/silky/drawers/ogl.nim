@@ -614,14 +614,12 @@ proc uploadAtlasRegion*(
   image: Image,
   x, y, width, height: int
 ) =
-  ## Updates changed atlas pixels and only their dependent mipmap rectangles.
+  ## Uploads changed atlas pixels and refreshes the affected mip levels.
   if width <= 0 or height <= 0:
     return
-  if drawer.atlasSize != ivec2(image.width.int32, image.height.int32) or
-    (image.width and (image.width - 1)) != 0 or
-    (image.height and (image.height - 1)) != 0:
-      drawer.uploadAtlas(image)
-      return
+  if drawer.atlasSize != ivec2(image.width.int32, image.height.int32):
+    drawer.uploadAtlas(image)
+    return
   var
     left = clamp(x, 0, image.width)
     top = clamp(y, 0, image.height)
@@ -632,6 +630,22 @@ proc uploadAtlasRegion*(
   let previous = beginUpload(drawer.atlasTexture, image.width)
   defer:
     previous.endUpload()
+  glTexSubImage2D(
+    GL_TEXTURE_2D,
+    0,
+    left.GLint,
+    top.GLint,
+    (right - left).GLsizei,
+    (bottom - top).GLsizei,
+    GL_RGBA,
+    GL_UNSIGNED_BYTE,
+    cast[pointer](image.data[top * image.width + left].addr)
+  )
+  # Odd mip levels cannot be updated by halving rectangle coordinates.
+  if (image.width and (image.width - 1)) != 0 or
+    (image.height and (image.height - 1)) != 0:
+      glGenerateMipmap(GL_TEXTURE_2D)
+      return
   var
     readFramebuffer, drawFramebuffer: GLint
     framebuffers: array[2, GLuint]
@@ -644,17 +658,6 @@ proc uploadAtlasRegion*(
     if scissor.bool:
       glEnable(GL_SCISSOR_TEST)
     glDeleteFramebuffers(2, framebuffers[0].addr)
-  glTexSubImage2D(
-    GL_TEXTURE_2D,
-    0,
-    left.GLint,
-    top.GLint,
-    (right - left).GLsizei,
-    (bottom - top).GLsizei,
-    GL_RGBA,
-    GL_UNSIGNED_BYTE,
-    cast[pointer](image.data[top * image.width + left].addr)
-  )
   glDisable(GL_SCISSOR_TEST)
   glGenFramebuffers(2, framebuffers[0].addr)
   glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffers[0])
